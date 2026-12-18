@@ -47,7 +47,9 @@ describe("filters in the address", () => {
 		await expect.element(tag()).toHaveValue("billing");
 		await expect.element(page.getByRole("combobox", { name: "Author" })).toHaveValue("m_bbbbbb");
 		await expect.element(page.getByRole("combobox", { name: "Visibility" })).toHaveValue("public");
-		await expect.element(page.getByRole("checkbox", { name: "Pending only" })).toBeChecked();
+		await expect
+			.element(page.getByRole("checkbox", { name: "Awaiting acknowledgement" }))
+			.toBeChecked();
 		await expect.element(page.getByRole("button", { name: "Clear filters" })).toBeVisible();
 	});
 

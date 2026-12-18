@@ -24,11 +24,18 @@ async function load() {
 	await expect.element(page.getByText("a message from three minutes ago")).toBeVisible();
 }
 
+/** Opens the gear's popover, where both switches live. */
+async function openSettings() {
+	await userEvent.click(page.getByRole("button", { name: "Settings" }));
+	await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+}
+
 const dark = () => document.documentElement.classList.contains("dark");
 
 describe("the colour switch", () => {
 	it("keeps the choice across a reload, and system follows the browser again", async () => {
 		await load();
+		await openSettings();
 		await expect.element(page.getByRole("radio", { name: "System" })).toBeChecked();
 
 		await userEvent.click(page.getByText("Dark", { exact: true }));
@@ -38,6 +45,7 @@ describe("the colour switch", () => {
 
 		cleanup();
 		await load();
+		await openSettings();
 		await expect.element(page.getByRole("radio", { name: "Dark" })).toBeChecked();
 		expect(dark()).toBe(true);
 
@@ -47,6 +55,7 @@ describe("the colour switch", () => {
 		expect(document.documentElement.classList.contains("light")).toBe(true);
 		cleanup();
 		await load();
+		await openSettings();
 		await expect.element(page.getByRole("radio", { name: "Light" })).toBeChecked();
 
 		await userEvent.click(page.getByText("System", { exact: true }));
@@ -74,17 +83,20 @@ describe("the exact-time switch", () => {
 		await load();
 		await expect.element(page.getByText("3 min ago")).toBeVisible();
 
-		await userEvent.click(page.getByLabelText("Exact times"));
+		await openSettings();
+		await userEvent.click(page.getByText("Exact times", { exact: true }));
+		await expect.element(page.getByLabelText("Exact times")).toBeChecked();
 		await expect.element(page.getByText("3 min ago")).not.toBeInTheDocument();
 		await expect.element(page.getByText(/20\d\d\D+\d+:\d\d:\d\d/)).toBeVisible();
 		expect(localStorage.getItem("times")).toBe("exact");
 
 		cleanup();
 		await load();
+		await openSettings();
 		await expect.element(page.getByLabelText("Exact times")).toBeChecked();
 		await expect.element(page.getByText("3 min ago")).not.toBeInTheDocument();
 
-		await userEvent.click(page.getByLabelText("Exact times"));
+		await userEvent.click(page.getByText("Exact times", { exact: true }));
 		await expect.element(page.getByText("3 min ago")).toBeVisible();
 		expect(localStorage.getItem("times")).toBeNull();
 	});

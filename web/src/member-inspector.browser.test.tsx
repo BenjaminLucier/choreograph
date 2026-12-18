@@ -46,7 +46,7 @@ describe("the member inspector", () => {
 		expect(text).toContain(grace.id);
 		expect(text).toContain("#billing");
 		expect(text).toContain("#ops");
-		expect(text).toContain("Pending for it (2)");
+		expect(text).toContain("Waiting for it to acknowledge (2)");
 		expect(text).toContain("not carried in any response yet");
 		expect(text).toContain("#billing 3");
 		// Text is text, never markup.

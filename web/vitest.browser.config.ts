@@ -31,6 +31,8 @@ export default defineConfig({
 			provider: playwright({
 				contextOptions: { locale: "en-US", timezoneId: "America/Denver" },
 			}),
+			// A desktop window: three panes side by side. The responsive tests set their own.
+			viewport: { width: 1280, height: 900 },
 			screenshotFailures: false,
 			commands: { testerFrameReady },
 			instances: [{ browser: "chromium" }, { browser: "webkit" }, { browser: "firefox" }],

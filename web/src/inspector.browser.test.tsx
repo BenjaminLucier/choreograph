@@ -54,7 +54,7 @@ describe("the message inspector", () => {
 		expect(text).toContain("Acknowledged");
 		await expect.element(inspector().getByRole("img", { name: "Emoji 👀" })).toBeVisible();
 		await expect
-			.element(inspector().getByRole("link", { name: "msg_0" }))
+			.element(inspector().getByRole("link", { name: /Reply to an earlier message/ }))
 			.toHaveAttribute("href", "/messages/msg_0");
 		await expect
 			.element(inspector().getByRole("link", { name: "View thread" }))

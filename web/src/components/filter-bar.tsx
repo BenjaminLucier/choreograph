@@ -20,10 +20,11 @@ export const SEARCH_ID = "feed-search";
 const TYPING_MS = 250;
 
 const control =
-	"h-8 rounded-md border border-line-strong bg-surface px-2 text-ink placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent";
+	"h-8 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink placeholder:text-ink-faint";
 
 /**
- * What narrows the feed: words, tag, author, public or private, and pending only. The filters
+ * What narrows the feed: words, tag, author, public or private, and what is still awaiting
+ * acknowledgement. The filters
  * live in the address (`?tag=billing&q=invoice`), so they survive a reload and the back button,
  * and every change goes through it: the bar draws what the address says.
  */
@@ -53,80 +54,87 @@ export function FilterBar(props: { filters: () => Filters }) {
 	});
 
 	return (
-		<search aria-label="Filter messages" class="flex flex-wrap items-center gap-2">
+		<search aria-label="Filter messages" class="flex flex-col gap-2">
 			<TextFilter
 				id={SEARCH_ID}
 				label="Search messages"
-				placeholder="Search words ( / )"
+				placeholder="Search messages  ( / )"
 				type="search"
 				icon
 				maxLength={MAX_QUERY_CHARS}
 				value={() => props.filters().q}
 				typing
 				onCommit={(q) => go({ q }, true)}
-				class="min-w-40 flex-[2_1_12rem]"
+				class="w-full"
 			/>
-			<TextFilter
-				label="Tag"
-				placeholder="Tag"
-				list={tags}
-				value={() => props.filters().tag}
-				onCommit={(tag) => go({ tag })}
-				class="w-28 flex-[1_1_7rem]"
-			/>
-			<datalist id={tags}>
-				<For each={knownTags()}>{(tag) => <option value={tag} />}</For>
-			</datalist>
-			<select
-				aria-label="Author"
-				class={cx(control, "min-w-0 flex-[1_1_8rem]")}
-				onChange={(event) => go({ from: event.currentTarget.value })}
-			>
-				<option value="" selected={props.filters().from === ""}>
-					Anyone
-				</option>
-				<For each={authors()}>
-					{(author) => (
-						<option value={author.id} selected={props.filters().from === author.id}>
-							{author.label}
-						</option>
-					)}
-				</For>
-			</select>
-			<select
-				aria-label="Visibility"
-				class={cx(control, "flex-none")}
-				onChange={(event) => go({ visibility: event.currentTarget.value as Filters["visibility"] })}
-			>
-				<option value="all" selected={props.filters().visibility === "all"}>
-					Public and private
-				</option>
-				<option value="public" selected={props.filters().visibility === "public"}>
-					Public only
-				</option>
-				<option value="private" selected={props.filters().visibility === "private"}>
-					Private only
-				</option>
-			</select>
-			<label class="inline-flex cursor-pointer items-center gap-2 select-none">
-				<input
-					type="checkbox"
-					class="size-4 accent-accent"
-					checked={props.filters().pending}
-					onChange={(event) => go({ pending: event.currentTarget.checked })}
+			<div class="flex flex-wrap items-center gap-2">
+				<TextFilter
+					label="Tag"
+					placeholder="Tag"
+					list={tags}
+					value={() => props.filters().tag}
+					onCommit={(tag) => go({ tag })}
+					class="w-24"
 				/>
-				Pending only
-			</label>
-			<Show when={isFiltered(props.filters())}>
-				<button
-					type="button"
-					class="inline-flex h-8 items-center gap-1 rounded-md px-2 text-ink-muted hover:bg-tint hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-					onClick={() => navigate(`${location.pathname}${toSearch(noFilters)}`)}
+				<datalist id={tags}>
+					<For each={knownTags()}>{(tag) => <option value={tag} />}</For>
+				</datalist>
+				<select
+					aria-label="Author"
+					class={cx(control, "min-w-32 max-w-44 flex-1")}
+					onChange={(event) => go({ from: event.currentTarget.value })}
 				>
-					<X class="size-4" aria-hidden="true" />
-					Clear filters
-				</button>
-			</Show>
+					<option value="" selected={props.filters().from === ""}>
+						Anyone
+					</option>
+					<For each={authors()}>
+						{(author) => (
+							<option value={author.id} selected={props.filters().from === author.id}>
+								{author.label}
+							</option>
+						)}
+					</For>
+				</select>
+				<select
+					aria-label="Visibility"
+					class={cx(control, "flex-none")}
+					onChange={(event) =>
+						go({ visibility: event.currentTarget.value as Filters["visibility"] })
+					}
+				>
+					<option value="all" selected={props.filters().visibility === "all"}>
+						Public and private
+					</option>
+					<option value="public" selected={props.filters().visibility === "public"}>
+						Public only
+					</option>
+					<option value="private" selected={props.filters().visibility === "private"}>
+						Private only
+					</option>
+				</select>
+				<label
+					title="Messages addressed to a member (privately, by @mention or in its thread) that it hasn't acknowledged yet"
+					class="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-line-strong bg-surface px-2 text-sm select-none hover:bg-tint has-checked:border-accent has-checked:bg-soft has-focus-visible:outline-2 has-focus-visible:outline-offset-1 has-focus-visible:outline-accent"
+				>
+					<input
+						type="checkbox"
+						class="size-4 accent-accent"
+						checked={props.filters().pending}
+						onChange={(event) => go({ pending: event.currentTarget.checked })}
+					/>
+					Awaiting acknowledgement
+				</label>
+				<Show when={isFiltered(props.filters())}>
+					<button
+						type="button"
+						class="inline-flex h-8 items-center gap-1 rounded-md px-2 text-sm text-ink-muted hover:bg-tint hover:text-ink"
+						onClick={() => navigate(`${location.pathname}${toSearch(noFilters)}`)}
+					>
+						<X class="size-4" aria-hidden="true" />
+						Clear filters
+					</button>
+				</Show>
+			</div>
 		</search>
 	);
 }
@@ -181,7 +189,7 @@ function TextFilter(props: TextFilterProps) {
 		<div class={cx("relative", props.class)}>
 			<Show when={props.icon}>
 				<Search
-					class="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-ink-faint"
+					class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-ink-faint"
 					aria-hidden="true"
 				/>
 			</Show>

@@ -17,10 +17,27 @@
 	--color-line: var(--line);
 	--color-line-strong: var(--line-strong);
 	--color-tint: var(--tint);
+	--color-soft: var(--soft);
 	--color-accent: var(--accent);
 	--color-on-accent: var(--on-accent);
 	--color-warn: var(--warn);
+	--color-ok: var(--ok);
 	--color-scrollbar: color-mix(in srgb, var(--ink) 35%, transparent);
+	/* One type scale: 12 / 13 / 14 / 16 / 20. */
+	--text-xs: 0.75rem;
+	--text-xs--line-height: 1rem;
+	--text-sm: 0.8125rem;
+	--text-sm--line-height: 1.25rem;
+	--text-base: 0.875rem;
+	--text-base--line-height: 1.375rem;
+	--text-lg: 1rem;
+	--text-lg--line-height: 1.5rem;
+	--text-xl: 1.25rem;
+	--text-xl--line-height: 1.75rem;
+	/* Where the layout changes: members fold away below `split`, the inspector becomes a drawer
+	   below `wide`. */
+	--breakpoint-split: 47.5rem;
+	--breakpoint-wide: 68.75rem;
 	--font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
 	--font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -34,9 +51,11 @@
 	--line: #e1e4e8;
 	--line-strong: #8a919c;
 	--tint: #eceef1;
+	--soft: #e8f0fc;
 	--accent: #1a62d6;
 	--on-accent: #ffffff;
 	--warn: #8f5200;
+	--ok: #1a7f37;
 	color-scheme: light;
 }
 
@@ -49,9 +68,11 @@
 	--line: #2a2f37;
 	--line-strong: #6b7380;
 	--tint: #20242b;
+	--soft: #1b2a44;
 	--accent: #6ea8ff;
 	--on-accent: #0f1114;
 	--warn: #e2a24a;
+	--ok: #3fb950;
 	color-scheme: dark;
 }
 
@@ -65,26 +86,59 @@
 		scrollbar-color: var(--color-scrollbar) transparent;
 	}
 }
+/* Rows that run edge to edge (hover and selected states, dividers) can't sit inside the
+   both-edges gutter of `scrollbar-subtle`: this keeps a stable gutter on the scrollbar's own side
+   only. deviation(scrollbars): flush: list panes. */
+@utility scrollbar-flush {
+	scrollbar-width: thin;
+	scrollbar-gutter: stable;
+	scrollbar-color: transparent transparent;
+	&:hover,
+	&:focus-within {
+		scrollbar-color: var(--color-scrollbar) transparent;
+	}
+}
 @utility scrollbar-page {
 	scrollbar-width: thin;
 	scrollbar-color: var(--color-scrollbar) transparent;
 	scrollbar-gutter: stable;
 }
 
-/* Below the width where the panes sit side by side the page itself scrolls. */
-@media (width < 64rem) {
-	html {
-		@apply scrollbar-page;
+@layer base {
+	body {
+		@apply bg-page font-sans text-base text-ink antialiased;
+	}
+	/* Counts and times line up in columns. */
+	time {
+		font-variant-numeric: tabular-nums;
+	}
+	/* Focus rings arrive at once, never transitioned. */
+	:is(input, select, textarea, button, a, summary, [tabindex]):focus-visible {
+		outline: 2px solid var(--color-accent);
+		outline-offset: 2px;
 	}
 }
 
-@layer base {
-	body {
-		@apply bg-page font-sans text-sm text-ink antialiased;
+/* A member's colour: a hue from its public id (`--h`), light on dark text in the one scheme and
+   dark on light in the other, so initials read at 4.5:1 or better in both. */
+@utility avatar {
+	background: hsl(var(--h) 55% 88%);
+	color: hsl(var(--h) 65% 24%);
+	:root.dark & {
+		background: hsl(var(--h) 38% 24%);
+		color: hsl(var(--h) 80% 86%);
 	}
-	/* Focus rings arrive at once, never transitioned. */
-	:is(input, button, a, summary, [tabindex]):focus-visible {
-		outline: 2px solid var(--color-accent);
-		outline-offset: 2px;
+}
+
+@keyframes drawer-in {
+	from {
+		translate: 1.5rem 0;
+		opacity: 0;
+	}
+}
+@keyframes drawer-in-left {
+	from {
+		translate: -1.5rem 0;
+		opacity: 0;
 	}
 }

@@ -1,5 +1,6 @@
+import MousePointerClick from "@lucide/solid/icons/mouse-pointer-click";
 import { useLocation } from "@solidjs/router";
-import { createMemo, Match, Switch } from "solid-js";
+import { createMemo, For, Match, Switch } from "solid-js";
 import { parseSelection } from "~/board/selection";
 import { EmptyState } from "~/ui/states";
 import { MemberInspector } from "./member-inspector";
@@ -21,10 +22,23 @@ export function InspectorPane() {
 	return (
 		<Switch
 			fallback={
-				<Pane title="Inspector">
+				// Where the inspector is a drawer, there is nothing to draw until something is selected.
+				<Pane title="Inspector" class="max-wide:hidden">
 					<EmptyState
+						icon={MousePointerClick}
 						message="Nothing selected."
-						description="Select a message to read its full text, see who it was for and how far it got; a member to see its status, what it follows and what is waiting for it; or a thread to read it from its first message. J and K move through the feed, Enter opens the message."
+						description="Select a message to read it in full and see how far it got, a member to see what it is doing and what is waiting for it, or a thread to read it from the start."
+						action={
+							<ul
+								aria-label="Keys"
+								class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-ink-muted"
+							>
+								<Hint keys={["j", "k"]}>move</Hint>
+								<Hint keys={["Enter"]}>open</Hint>
+								<Hint keys={["/"]}>search</Hint>
+								<Hint keys={["Esc"]}>close</Hint>
+							</ul>
+						}
 					/>
 				</Pane>
 			}
@@ -33,5 +47,20 @@ export function InspectorPane() {
 			<Match when={threadId()}>{(id) => <ThreadInspector id={id()} />}</Match>
 			<Match when={memberId()}>{(id) => <MemberInspector id={id()} />}</Match>
 		</Switch>
+	);
+}
+
+function Hint(props: { keys: readonly string[]; children: string }) {
+	return (
+		<li class="inline-flex items-center gap-1 whitespace-nowrap">
+			<For each={props.keys}>
+				{(key) => (
+					<kbd class="rounded border border-line-strong bg-surface px-1 font-mono text-xs text-ink">
+						{key}
+					</kbd>
+				)}
+			</For>
+			{props.children}
+		</li>
 	);
 }
