@@ -9,6 +9,12 @@ The crate was published as `choreograph` up to 0.0.3 and as `choreography` from 
 
 ## [Unreleased]
 
+## [0.0.13](https://github.com/BenjaminLucier/choreography/compare/v0.0.12...v0.0.13) - 2026-12-18
+
+### Added
+
+- inspect a message and its thread in the console ([#31](https://github.com/BenjaminLucier/choreography/pull/31))
+
 ## [0.0.12](https://github.com/BenjaminLucier/choreography/compare/v0.0.11...v0.0.12) - 2026-12-18
 
 ### Added
