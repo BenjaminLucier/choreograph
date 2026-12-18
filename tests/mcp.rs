@@ -141,9 +141,11 @@ impl Board {
             body.len()
         )
         .unwrap();
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).unwrap();
-        reply
+        // The server may answer 401 and close before it has read the body, which resets the
+        // connection: what was read until then is the reply.
+        let mut reply = Vec::new();
+        let _ = stream.read_to_end(&mut reply);
+        String::from_utf8_lossy(&reply).into_owned()
     }
 }
 
