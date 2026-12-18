@@ -33,7 +33,7 @@ use crate::auth::Caller;
 use crate::config::Limits;
 use crate::follow;
 use crate::member::{self, Member, NameError};
-use crate::message::{self, CheckError, Following, FullMessage, Message};
+use crate::message::{self, CheckError, Following, FullMessage, Message, SendError, Sent};
 use crate::status;
 
 /// What the server tells every agent that connects: section 8 of `docs/spec.md`, word for word, in
@@ -83,6 +83,10 @@ pub(crate) enum ToolError {
     TooLarge(String),
     #[error("{0}")]
     NotVisible(String),
+    #[error("{0}")]
+    UnknownMember(String),
+    #[error("{0}")]
+    MentionOutsideGroup(String),
     #[error("too many requests; {}", retry_after(*.0))]
     RateLimited(Option<Duration>),
     /// The board itself failed. Not the caller's doing, so it has no code.
@@ -98,6 +102,8 @@ impl ToolError {
             Self::Invalid(_) => Some("invalid"),
             Self::TooLarge(_) => Some("too_large"),
             Self::NotVisible(_) => Some("not_visible"),
+            Self::UnknownMember(_) => Some("unknown_member"),
+            Self::MentionOutsideGroup(_) => Some("mention_outside_group"),
             Self::RateLimited(_) => Some("rate_limited"),
             Self::Internal(_) => None,
         }
@@ -118,6 +124,17 @@ impl From<CheckError> for ToolError {
         match error {
             CheckError::Invalid(message) => Self::Invalid(message),
             CheckError::TooLarge(message) => Self::TooLarge(message),
+        }
+    }
+}
+
+impl From<SendError> for ToolError {
+    fn from(error: SendError) -> Self {
+        match error {
+            SendError::NotVisible(message) => Self::NotVisible(message),
+            SendError::UnknownMember(message) => Self::UnknownMember(message),
+            SendError::MentionOutsideGroup(message) => Self::MentionOutsideGroup(message),
+            SendError::Internal(error) => Self::Internal(error),
         }
     }
 }
@@ -174,7 +191,7 @@ impl Card {
 #[derive(Debug, Serialize)]
 struct BoardView {
     members: Vec<Card>,
-    /// How many messages use each tag, over every message the board holds.
+    /// How many messages use each tag, over every message you can see.
     tags: BTreeMap<String, i64>,
     /// The latest public messages, newest first.
     recent: Vec<Message>,
@@ -187,18 +204,25 @@ struct StatusParams {
     entries: Vec<String>,
 }
 
-/// A message to send. Unknown fields are refused, so a `to` or `reply_to` an agent sends before
-/// private messages and replies exist can't make its message public.
+/// A message to send. Unknown fields are refused, so a misspelt `to` can't make a message meant to
+/// be private public.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SendParams {
-    /// The message, or its one-line summary when you give `full`. At most 280 characters.
+    /// The message, or its one-line summary when you give `full`. At most 280 characters. Write
+    /// `@m_7c2k3d` to mention a member, who then gets it for them.
     short: String,
     /// The full text, fetched on purpose by whoever wants it. At most 64 KiB.
     full: Option<String>,
     /// Labels, such as `billing` or `done`: lowercase letters, digits and hyphens, at most 8.
-    /// Members who follow a tag receive the message.
+    /// Members who follow a tag receive a public message.
     tags: Option<Vec<String>>,
+    /// Public ids of members: makes the message private to you and them, for good. Not allowed
+    /// with `reply_to`, whose message decides who sees it. At most 32.
+    to: Option<Vec<String>>,
+    /// The id of a message you can see, to reply to it. The reply is seen by whoever sees that
+    /// thread, and acknowledges the message for you.
+    reply_to: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -289,28 +313,42 @@ impl Board {
 #[tool_router]
 impl Board {
     #[tool(
-        description = "Send a public message to the board, with tags. Members who follow a tag \
-                       receive it. Keep `short` to one line and put the detail in `full`."
+        description = "Send a message. Public by default, with tags that members who follow them \
+                       receive; give `to` (public ids) for a private message seen only by you and \
+                       them, or `reply_to` to answer a message in its thread. Write @m_xxxxxx to \
+                       mention a member. Keep `short` to one line and put the detail in `full`."
     )]
     async fn send(
         &self,
         Extension(parts): Extension<Parts>,
         Parameters(params): Parameters<SendParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let tags = params.tags.unwrap_or_default();
-        let labels: Vec<String> = tags.iter().map(|tag| format!("#{tag}")).collect();
-        let detail = format!("{}  {}", labels.join(" "), params.short);
+        let tags = params.tags.clone().unwrap_or_default();
+        let labels = tags
+            .iter()
+            .map(|tag| format!("#{tag}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        // The activity line is public; a private message's text is not, and whether a reply is
+        // private is only known inside the call, so a reply's text is never logged either.
+        let detail = match (&params.to, &params.reply_to) {
+            (Some(to), _) => format!("→ {}: {}  {labels}", to.len(), to.join(" ")),
+            (None, Some(reply_to)) => format!("↩ {reply_to}  {labels}"),
+            (None, None) => format!("{labels}  {}", params.short),
+        };
         self.run(&parts, "send", detail, async |member| {
             let draft = message::check_draft(
                 &self.app.limits,
                 &params.short,
                 params.full.as_deref(),
                 tags,
-            )?;
-            let mut tx = self.app.pool.begin().await?;
-            let message = message::add(&mut tx, self.app.clock.now(), member, &draft).await?;
+            )?
+            .addressed(&self.app.limits, &member.id, params.to, params.reply_to)?;
+            // Taking the write lock first: the message depends on what it reads before it.
+            let mut tx = self.app.pool.begin_with("begin immediate").await?;
+            let sent: Sent = message::send(&mut tx, self.app.clock.now(), member, &draft).await?;
             tx.commit().await?;
-            Ok(message)
+            Ok(sent)
         })
         .await
     }
@@ -318,9 +356,8 @@ impl Board {
     #[tool(
         description = "Read what you missed: public messages with a tag you follow that arrived \
                        since your last read, grouped by tag, each once, at most 100 at a time: \
-                       `more` says to read again. \
-                       Give `ids` to get those \
-                       messages in full instead."
+                       `more` says to read again. Give `ids` to get those messages in full \
+                       instead."
     )]
     async fn read(
         &self,
@@ -346,8 +383,9 @@ impl Board {
             }
             Some(ids) => {
                 let ids = check_ids(ids)?;
-                let mut conn = self.app.pool.acquire().await?;
-                let messages = message::full(&mut conn, &ids).await?;
+                let mut tx = self.app.pool.begin_with("begin immediate").await?;
+                let messages = message::full(&mut tx, &member.id, &ids).await?;
+                tx.commit().await?;
                 let not_found: Vec<String> = ids
                     .into_iter()
                     .filter(|id| messages.iter().all(|found| &found.message.id != id))
@@ -393,11 +431,11 @@ impl Board {
 
     #[tool(
         description = "See who is on the board: every member, with whether it is an authority, \
-                       when it was last seen and its status; the tags in use with their counts; \
-                       and the latest public messages."
+                       when it was last seen and its status; the tags in use on messages you can \
+                       see, with their counts; and the latest public messages."
     )]
     async fn board(&self, Extension(parts): Extension<Parts>) -> Result<CallToolResult, ErrorData> {
-        self.run(&parts, "board", String::new(), async |_| {
+        self.run(&parts, "board", String::new(), async |member| {
             let mut tx = self.app.pool.begin().await?;
             let members = member::list(&mut tx).await?;
             let mut status = status::all(&mut tx).await?;
@@ -408,7 +446,7 @@ impl Board {
                     Card::new(member, lines)
                 })
                 .collect();
-            let tags = message::tag_counts(&mut tx).await?;
+            let tags = message::tag_counts(&mut tx, &member.id).await?;
             let recent = message::recent(&mut tx, RECENT_MESSAGES).await?;
             Ok(BoardView {
                 members,

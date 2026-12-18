@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "select m.\"id\", m.\"thread_id\", m.\"group_id\"\n           from \"message\" m\n           join \"message_visible\" v on v.\"message_seq\" = m.\"seq\" and v.\"member_id\" = $1\n           where m.\"id\" = $2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "thread_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "name": "group_id",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "group_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "e37d0faea0905fc3091fae412f717ec4b538a62073900e914acb636801a3275c"
+}

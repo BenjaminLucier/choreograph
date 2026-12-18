@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"member_id\" from \"private_group_member\" where \"group_id\" = $1\n           order by \"member_id\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "member_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "private_group_member",
+            "name": "member_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f083226ac7a3db83927bf09ea21f2d189e841e9e639ff33d0ae3ce40fdc84442"
+}

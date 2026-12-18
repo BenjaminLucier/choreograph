@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"seq\" > $2 and m.\"author_id\" <> $1\n             and exists (select 1 from \"message_tag\" t\n                         join \"member_follow\" f on f.\"tag\" = t.\"tag\"\n                         where t.\"message_seq\" = m.\"seq\" and f.\"member_id\" = $1)\n           order by m.\"seq\" limit $3",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                   where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                      as \"to_json?: String\"\n           from \"message\" m\n           join \"message_visible\" v on v.\"message_seq\" = m.\"seq\" and v.\"member_id\" = $2\n           left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))",
   "describe": {
     "columns": [
       {
@@ -85,10 +85,38 @@
         "ordinal": 7,
         "type_info": "Text",
         "origin": "Expression"
+      },
+      {
+        "name": "reply_to_id",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "reply_to_id"
+          }
+        }
+      },
+      {
+        "name": "thread_id",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "name": "to_json?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 2
     },
     "nullable": [
       false,
@@ -98,8 +126,11 @@
       false,
       true,
       false,
+      true,
+      true,
+      false,
       true
     ]
   },
-  "hash": "fedb9f020c2394a2448ca92755a7dfdc9fa1032627f75258d7cacc6e74a2c6ce"
+  "hash": "ed7544b640e89c166004f6c54b4723f7f2c9bb8b8e7e213d239edf86b34beff5"
 }

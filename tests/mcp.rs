@@ -544,29 +544,6 @@ async fn send_refuses_an_over_long_short_an_oversize_full_and_bad_tags_with_the_
 }
 
 #[tokio::test]
-async fn send_does_not_take_to_or_reply_to_yet_so_a_message_meant_to_be_private_isnt_public() {
-    let board = Board::start(NO_LIMITS);
-    let member = board.add_member(&[]);
-    let client = board.connect(&member.token).await;
-
-    for extra in [
-        json!({"to": ["m_abcdef"]}),
-        json!({"reply_to": "msg_0123456789"}),
-    ] {
-        let mut arguments = json!({"short": "secret"});
-        arguments
-            .as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        let arguments = arguments.as_object().cloned().unwrap();
-        let params = CallToolRequestParams::new("send").with_arguments(arguments);
-        let result = client.call_tool(params).await;
-        let refused = result.is_err() || result.is_ok_and(|r| r.is_error == Some(true));
-        assert!(refused);
-    }
-}
-
-#[tokio::test]
 async fn a_send_writes_an_activity_line_with_its_tags_and_short_on_one_line() {
     let board = Board::start(NO_LIMITS);
     let member = board.add_member(&["--name", "Codex, schema"]);
@@ -994,4 +971,248 @@ async fn read_returns_at_most_100_followed_messages_then_the_rest_with_none_lost
     assert_eq!(ids_under(&second, "t"), sent[100..]);
     assert!(second.get("more").is_none(), "{second}");
     assert_eq!(third["following"], json!({}));
+}
+
+fn id_of(message: &Value) -> String {
+    message["id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_private_message_is_invisible_to_a_non_member_in_read_board_and_read_by_id() {
+    let board = Board::start(NO_LIMITS);
+    let (a, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &["x"]).await;
+    let (_, c_client) = follower(&board, &["x"]).await;
+    let secret = ok(
+        &a_client,
+        "send",
+        json!({"short": "secret", "full": "details", "tags": ["x"], "to": [b.id]}),
+    )
+    .await;
+    let open = ok(&a_client, "send", json!({"short": "open", "tags": ["x"]})).await;
+    let secret_id = id_of(&secret);
+
+    // The outsider follows the tag and still sees only the public message.
+    let read = ok(&c_client, "read", json!({})).await;
+    assert_eq!(read["following"], json!({"x": [open]}));
+    let shown = ok(&c_client, "board", json!({})).await;
+    assert_eq!(shown["recent"], json!([open]));
+    assert_eq!(shown["tags"], json!({"x": 1}));
+    assert_eq!(
+        refused(&c_client, "read", json!({"ids": [secret_id]})).await,
+        "not_visible"
+    );
+    let mixed = ok(&c_client, "read", json!({"ids": [secret_id, open["id"]]})).await;
+    assert_eq!(mixed["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(mixed["notFound"], json!([secret_id]));
+
+    // Its group sees it: never under the tag, and in the tag counts.
+    let read = ok(&b_client, "read", json!({})).await;
+    assert_eq!(read["following"], json!({"x": [open]}));
+    for client in [&a_client, &b_client] {
+        let shown = ok(client, "board", json!({})).await;
+        assert_eq!(shown["tags"], json!({"x": 2}));
+        assert_eq!(shown["recent"], json!([open]));
+        let full = ok(client, "read", json!({"ids": [secret_id]})).await;
+        assert_eq!(full["messages"][0]["full"], "details");
+        assert_eq!(full["messages"][0]["from"]["id"], a.id.as_str());
+        assert_eq!(full["messages"][0]["to"], json!([b.id]));
+    }
+}
+
+#[tokio::test]
+async fn a_reply_to_a_private_message_is_private_to_the_same_group() {
+    let board = Board::start(NO_LIMITS);
+    let (a, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let (_, c_client) = follower(&board, &[]).await;
+    let root = ok(&a_client, "send", json!({"short": "root", "to": [b.id]})).await;
+
+    let answer = ok(
+        &b_client,
+        "send",
+        json!({"short": "answer", "reply_to": root["id"], "tags": ["t"]}),
+    )
+    .await;
+    let deeper = ok(
+        &a_client,
+        "send",
+        json!({"short": "deeper", "reply_to": answer["id"]}),
+    )
+    .await;
+
+    assert_eq!(answer["replyTo"], root["id"]);
+    assert_eq!(answer["thread"], root["id"]);
+    assert_eq!(deeper["thread"], root["id"]);
+    assert_eq!(answer["to"], json!([a.id]));
+    assert_eq!(deeper["to"], json!([b.id]));
+    for message in [&answer, &deeper] {
+        assert_eq!(
+            refused(&c_client, "read", json!({"ids": [message["id"]]})).await,
+            "not_visible"
+        );
+        let found = ok(&a_client, "read", json!({"ids": [message["id"]]})).await;
+        assert_eq!(found["messages"][0]["short"], message["short"]);
+    }
+    assert_eq!(ok(&c_client, "board", json!({})).await["tags"], json!({}));
+    // The outsider can't reply to it, and finds out nothing more than that it can't see it.
+    for target in [root["id"].clone(), json!("msg_0000000000")] {
+        let code = refused(
+            &c_client,
+            "send",
+            json!({"short": "me too", "reply_to": target}),
+        )
+        .await;
+        assert_eq!(code, "not_visible");
+    }
+}
+
+#[tokio::test]
+async fn a_reply_to_a_public_message_is_public_and_a_reply_cant_set_to() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let root = ok(&a_client, "send", json!({"short": "root", "tags": ["t"]})).await;
+
+    let answer = ok(
+        &b_client,
+        "send",
+        json!({"short": "answer", "reply_to": root["id"]}),
+    )
+    .await;
+    let widened = refused(
+        &b_client,
+        "send",
+        json!({"short": "narrowed", "reply_to": root["id"], "to": [b.id]}),
+    )
+    .await;
+    let empty_to = refused(&b_client, "send", json!({"short": "s", "to": []})).await;
+
+    assert_eq!(answer["to"], Value::Null);
+    assert_eq!(answer["thread"], root["id"]);
+    assert_eq!(widened, "invalid");
+    assert_eq!(empty_to, "invalid");
+    let shown = ok(&b_client, "board", json!({})).await;
+    assert_eq!(shown["recent"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_mention_of_a_non_member_in_a_private_message_is_refused_and_stores_nothing() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let (c, _) = follower(&board, &[]).await;
+
+    let in_short = refused(
+        &a_client,
+        "send",
+        json!({"short": format!("hello @{}", c.id), "to": [b.id]}),
+    )
+    .await;
+    let in_full = refused(
+        &a_client,
+        "send",
+        json!({"short": "hello", "full": format!("and @{}", c.id), "to": [b.id]}),
+    )
+    .await;
+    let inside = ok(
+        &a_client,
+        "send",
+        json!({"short": format!("hello @{}", b.id), "to": [b.id]}),
+    )
+    .await;
+
+    assert_eq!(in_short, "mention_outside_group");
+    assert_eq!(in_full, "mention_outside_group");
+    assert!(inside.get("unknownMentions").is_none(), "{inside}");
+    let read = ok(&b_client, "read", json!({"ids": [inside["id"]]})).await;
+    assert_eq!(read["messages"][0]["mentions"][0]["id"], b.id.as_str());
+}
+
+#[tokio::test]
+async fn an_unknown_mention_is_reported_back_and_a_known_one_is_stored() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+
+    let sent = ok(
+        &a_client,
+        "send",
+        json!({"short": format!("ping @{} and @m_zzzzzz", b.id), "tags": ["t"]}),
+    )
+    .await;
+
+    assert_eq!(sent["unknownMentions"], json!(["m_zzzzzz"]));
+    let full = ok(&b_client, "read", json!({"ids": [sent["id"]]})).await;
+    assert_eq!(full["messages"][0]["mentions"][0]["id"], b.id.as_str());
+    assert!(full["messages"][0].get("unknownMentions").is_none());
+}
+
+#[tokio::test]
+async fn an_unknown_recipient_a_crowd_and_yourself_are_refused() {
+    let board = Board::start("[limits]\nrecipients = 2\n");
+    let (a, a_client) = follower(&board, &[]).await;
+    let (b, _) = follower(&board, &[]).await;
+    let (c, _) = follower(&board, &[]).await;
+    let (d, _) = follower(&board, &[]).await;
+
+    let unknown = refused(
+        &a_client,
+        "send",
+        json!({"short": "s", "to": [b.id, "m_zzzzzz"]}),
+    )
+    .await;
+    let crowd = refused(
+        &a_client,
+        "send",
+        json!({"short": "s", "to": [b.id, c.id, d.id]}),
+    )
+    .await;
+    let myself = refused(&a_client, "send", json!({"short": "s", "to": [a.id]})).await;
+    let fine = ok(
+        &a_client,
+        "send",
+        json!({"short": "s", "to": [c.id, b.id, c.id]}),
+    )
+    .await;
+
+    assert_eq!(unknown, "unknown_member");
+    assert_eq!(crowd, "too_large");
+    assert_eq!(myself, "invalid");
+    let mut both = vec![b.id.clone(), c.id.clone()];
+    both.sort();
+    assert_eq!(fine["to"], json!(both));
+}
+
+#[tokio::test]
+async fn a_private_messages_text_never_reaches_the_activity_log() {
+    let board = Board::start(NO_LIMITS);
+    let (a, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let secret = ok(
+        &a_client,
+        "send",
+        json!({"short": "TOPSECRET direct", "tags": ["x"], "to": [b.id]}),
+    )
+    .await;
+    ok(
+        &b_client,
+        "send",
+        json!({"short": "TOPSECRET reply", "reply_to": secret["id"]}),
+    )
+    .await;
+    ok(&a_client, "send", json!({"short": "plain public text"})).await;
+
+    let line = board.wait_for_log(&format!("→ 1: {}", b.id));
+    board.wait_for_log("plain public text");
+    assert!(line.contains(&a.id), "{line}");
+    assert!(line.contains("#x"), "{line}");
+    let reply = board.wait_for_log(&format!("↩ {}", secret["id"].as_str().unwrap()));
+    assert!(!reply.contains("TOPSECRET"), "{reply}");
+    for line in board.log() {
+        assert!(
+            !line.contains("TOPSECRET"),
+            "private text was logged: {line}"
+        );
+    }
 }

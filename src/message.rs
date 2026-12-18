@@ -1,16 +1,23 @@
 //! Messages: what members say on the board. The shapes the tools return, the checks on what a
 //! member sends, and the repository.
 //!
-//! Only public messages exist so far. A message is ordered by its `seq`, which increases with
-//! every insert and is never reused, not by the time it was sent: two messages sent in the same
-//! millisecond have the same `sent_at` text, and the following cursor is a `seq`.
+//! A message is public, or private to a group (`group.rs`), and a reply has its root's visibility.
+//! Which messages a member can see is written once, in the `message_visible` view
+//! (`migrations/0005_private_groups_and_threads.sql`): a list or lookup that shows a member
+//! messages joins it on the member's id and the message's `seq`. Lists of public messages (what
+//! `board` shows as recent, what a member follows) filter on `group_id is null` instead, which
+//! never shows a private message to anyone. `search` (step 8) must join `message_visible` too.
+//!
+//! A message is ordered by its `seq`, which increases with every insert and is never reused, not
+//! by the time it was sent: two messages sent in the same millisecond have the same `sent_at`
+//! text, and the following cursor is a `seq`.
 //!
 //! Repositories run on the connection or transaction they are given and never read the clock; the
 //! caller says what time it is.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use serde::Serialize;
@@ -19,7 +26,9 @@ use sqlx::SqliteConnection;
 use crate::config::Limits;
 use crate::credential;
 use crate::follow;
+use crate::group;
 use crate::member::Member;
+use crate::mention;
 
 /// How many times a new message is tried with a fresh id before giving up; see `member::add`.
 const ATTEMPTS: usize = 8;
@@ -41,11 +50,12 @@ pub(crate) struct Message {
     pub(crate) short: String,
     /// In alphabetical order.
     pub(crate) tags: Vec<String>,
-    /// `null` for a public message; private messages come later.
+    /// `null` for a public message; for a private one, the other members of its group (a reply
+    /// lists the group without the reply's own author), sorted.
     pub(crate) to: Option<Vec<String>>,
-    /// `null` until replies come.
+    /// The message this one replies to.
     pub(crate) reply_to: Option<String>,
-    /// The root's id: the message's own, until replies come.
+    /// The root's id: the message's own id when it is a root.
     pub(crate) thread: String,
     pub(crate) sent_at: Timestamp,
     /// The length of `full` in characters, present only when there is a `full`.
@@ -60,6 +70,18 @@ pub(crate) struct FullMessage {
     pub(crate) message: Message,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) full: Option<String>,
+    /// The members the message mentions, in the order of their ids; a removed member has no name.
+    pub(crate) mentions: Vec<Author>,
+}
+
+/// What `send` returns: the stored message, and the mentions that named nobody.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Sent {
+    #[serde(flatten)]
+    pub(crate) message: Message,
+    /// Ids written as `@m_…` that no member has, sorted. Left out when there are none.
+    #[serde(rename = "unknownMentions", skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unknown_mentions: Vec<String>,
 }
 
 /// Why what a member sent was refused.
@@ -77,6 +99,61 @@ pub(crate) struct Draft {
     short: String,
     full: Option<String>,
     tags: Vec<String>,
+    /// The ids mentioned in `short` and `full`, sorted.
+    mentions: Vec<String>,
+    /// Who a private message is for: not the author, no repeats, sorted. `None` is public.
+    to: Option<Vec<String>>,
+    /// The message this one answers.
+    reply_to: Option<String>,
+}
+
+impl Draft {
+    /// Whom the message is addressed to and what it answers, checked: a reply can't set `to`, `to`
+    /// is not empty (leaving it out is how a message is made public, and an empty list must not
+    /// do that by accident), doesn't hold the author, and has at most `recipients` members.
+    pub(crate) fn addressed(
+        self,
+        limits: &Limits,
+        author_id: &str,
+        to: Option<Vec<String>>,
+        reply_to: Option<String>,
+    ) -> Result<Self, CheckError> {
+        let to = match to {
+            None => None,
+            Some(_) if reply_to.is_some() => {
+                return Err(CheckError::Invalid(
+                    "a reply can't set to: it is seen by whoever sees the message it answers"
+                        .to_owned(),
+                ));
+            }
+            Some(to) if to.is_empty() => {
+                return Err(CheckError::Invalid(
+                    "to is empty; leave it out to send a public message".to_owned(),
+                ));
+            }
+            Some(to) => {
+                let to: BTreeSet<String> = to.into_iter().collect();
+                if to.contains(author_id) {
+                    return Err(CheckError::Invalid(
+                        "to holds your own id; list the others only".to_owned(),
+                    ));
+                }
+                if to.len() > limits.recipients {
+                    return Err(CheckError::TooLarge(format!(
+                        "{} recipients; the most is {}",
+                        to.len(),
+                        limits.recipients
+                    )));
+                }
+                Some(to.into_iter().collect())
+            }
+        };
+        Ok(Self {
+            to,
+            reply_to,
+            ..self
+        })
+    }
 }
 
 /// What a member sent, checked against the limits: `short` not empty and at most `short_chars`
@@ -115,10 +192,17 @@ pub(crate) fn check_draft(
         }
     }
     let tags = check_tags(limits, tags, limits.tags_per_message, "tags")?;
+    let mut mentions = mention::parse(short);
+    if let Some(full) = full {
+        mentions.extend(mention::parse(full));
+    }
     Ok(Draft {
         short: short.to_owned(),
         full: full.map(str::to_owned),
         tags,
+        mentions: mentions.into_iter().collect(),
+        to: None,
+        reply_to: None,
     })
 }
 
@@ -179,6 +263,10 @@ struct Row {
     sent_at: jiff_sqlx::Timestamp,
     /// A JSON array of the message's tags, in no set order.
     tags: String,
+    reply_to_id: Option<String>,
+    thread_id: String,
+    /// A JSON array of the other members of the message's private group; `None` when it is public.
+    to_json: Option<String>,
 }
 
 impl Row {
@@ -186,8 +274,17 @@ impl Row {
         let mut tags: Vec<String> =
             serde_json::from_str(&self.tags).context("reading a message's tags")?;
         tags.sort();
+        let to = self
+            .to_json
+            .map(|json| serde_json::from_str::<Vec<String>>(&json))
+            .transpose()
+            .context("reading a message's recipients")?
+            .map(|mut to| {
+                to.sort();
+                to
+            });
         Ok(Message {
-            thread: self.id.clone(),
+            thread: self.thread_id,
             id: self.id,
             from: Author {
                 id: self.author_id,
@@ -195,8 +292,8 @@ impl Row {
             },
             short: self.short,
             tags,
-            to: None,
-            reply_to: None,
+            to,
+            reply_to: self.reply_to_id,
             sent_at: self.sent_at.into(),
             full_chars: self
                 .full_chars
@@ -207,14 +304,108 @@ impl Row {
     }
 }
 
-/// Stores a public message from `author` and returns it. Run it in a transaction: it is an insert
-/// for the message and one for each tag.
-pub(crate) async fn add(
+/// Why a message wasn't sent.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SendError {
+    /// What it replies to doesn't exist or isn't visible to the author.
+    #[error("{0}")]
+    NotVisible(String),
+    /// A recipient isn't a member.
+    #[error("{0}")]
+    UnknownMember(String),
+    /// A private message mentions a member outside its group.
+    #[error("{0}")]
+    MentionOutsideGroup(String),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+}
+
+/// A message a member can see, found by its id: what a reply to it inherits.
+struct Target {
+    id: String,
+    thread_id: String,
+    group_id: Option<i64>,
+}
+
+/// The message with this id, when `member_id` can see it.
+async fn find_visible(
+    conn: &mut SqliteConnection,
+    member_id: &str,
+    id: &str,
+) -> Result<Option<Target>> {
+    let row = sqlx::query!(
+        r#"select m."id", m."thread_id", m."group_id"
+           from "message" m
+           join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $1
+           where m."id" = $2"#,
+        member_id,
+        id
+    )
+    .fetch_optional(conn)
+    .await
+    .context("looking for the message")?;
+    Ok(row.map(|row| Target {
+        id: row.id,
+        thread_id: row.thread_id,
+        group_id: row.group_id,
+    }))
+}
+
+/// Which of `ids` belong to a member, sorted.
+async fn existing_members(conn: &mut SqliteConnection, ids: &[String]) -> Result<Vec<String>> {
+    let ids_json = serde_json::to_string(ids).context("writing the ids")?;
+    sqlx::query_scalar!(
+        r#"select "id" from "member" where "id" in (select "value" from json_each($1))
+           order by "id""#,
+        ids_json
+    )
+    .fetch_all(conn)
+    .await
+    .context("looking for the members")
+}
+
+/// A private group: its id and its members, sorted.
+struct Group {
+    id: i64,
+    members: Vec<String>,
+}
+
+/// Stores a message from `author` and returns it, with the mentions that named no member. Run it
+/// in a transaction that took the write lock first (`begin immediate`): it reads what the message
+/// depends on, then writes the message, its tags and mentions.
+///
+/// - A reply takes its root's thread and private group; it must be to a message the author can
+///   see.
+/// - Otherwise a `to` makes a private group of the author and the recipients, who must all be
+///   members.
+/// - A mention of a member who is not in the private group is refused. A mention of nobody is only
+///   reported back.
+pub(crate) async fn send(
     conn: &mut SqliteConnection,
     now: Timestamp,
     author: &Member,
     draft: &Draft,
-) -> Result<Message> {
+) -> Result<Sent, SendError> {
+    let target = match &draft.reply_to {
+        Some(id) => Some(find_visible(conn, &author.id, id).await?.ok_or_else(|| {
+            SendError::NotVisible(format!("{id} does not exist or is not visible to you"))
+        })?),
+        None => None,
+    };
+    let group = match (&target, &draft.to) {
+        (Some(target), _) => match target.group_id {
+            Some(id) => Some(Group {
+                id,
+                members: group::members(conn, id).await?,
+            }),
+            None => None,
+        },
+        (None, Some(to)) => Some(private_group(conn, author, to).await?),
+        (None, None) => None,
+    };
+    let (mentioned, unknown_mentions) =
+        resolve_mentions(conn, author, draft, group.as_ref()).await?;
+
     let full_chars = draft
         .full
         .as_ref()
@@ -223,9 +414,15 @@ pub(crate) async fn add(
         .context("counting the full text")?;
     for _ in 0..ATTEMPTS {
         let id = credential::new_message_id()?;
+        let thread_id = target
+            .as_ref()
+            .map_or_else(|| id.clone(), |target| target.thread_id.clone());
+        let reply_to_id = target.as_ref().map(|target| target.id.clone());
+        let group_id = group.as_ref().map(|group| group.id);
         let inserted = sqlx::query_scalar!(
-            r#"insert into "message" ("id", "author_id", "short", "full", "full_chars", "sent_at")
-               values ($1, $2, $3, $4, $5, $6)
+            r#"insert into "message" ("id", "author_id", "short", "full", "full_chars", "sent_at",
+                                      "reply_to_id", "thread_id", "group_id")
+               values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                returning "seq""#,
             id,
             author.id,
@@ -233,23 +430,24 @@ pub(crate) async fn add(
             draft.full,
             full_chars,
             now.to_sqlx(),
+            reply_to_id,
+            thread_id,
+            group_id,
         )
         .fetch_one(&mut *conn)
         .await;
         match inserted {
             Ok(seq) => {
-                for tag in &draft.tags {
-                    sqlx::query!(
-                        r#"insert into "message_tag" ("message_seq", "tag") values ($1, $2)"#,
-                        seq,
-                        tag
-                    )
-                    .execute(&mut *conn)
-                    .await
-                    .context("saving a tag")?;
-                }
-                return Ok(Message {
-                    thread: id.clone(),
+                save_details(conn, seq, draft, &mentioned).await?;
+                let to = group.map(|group| {
+                    group
+                        .members
+                        .into_iter()
+                        .filter(|member| *member != author.id)
+                        .collect()
+                });
+                let message = Message {
+                    thread: thread_id,
                     id,
                     from: Author {
                         id: author.id.clone(),
@@ -257,17 +455,120 @@ pub(crate) async fn add(
                     },
                     short: draft.short.clone(),
                     tags: draft.tags.clone(),
-                    to: None,
-                    reply_to: None,
+                    to,
+                    reply_to: reply_to_id,
                     sent_at: now,
-                    full_chars: full_chars.map(u64::try_from).transpose()?,
+                    full_chars: full_chars
+                        .map(u64::try_from)
+                        .transpose()
+                        .map_err(anyhow::Error::from)?,
+                };
+                return Ok(Sent {
+                    message,
+                    unknown_mentions,
                 });
             }
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {}
-            Err(error) => return Err(error).context("saving the message"),
+            Err(error) => {
+                return Err(anyhow::Error::from(error)
+                    .context("saving the message")
+                    .into());
+            }
         }
     }
-    bail!("couldn't find an unused message id after {ATTEMPTS} tries")
+    Err(anyhow::anyhow!("couldn't find an unused message id after {ATTEMPTS} tries").into())
+}
+
+/// The private group of `author` and the members in `to`, made when there is none yet. Every
+/// recipient must be a member.
+async fn private_group(
+    conn: &mut SqliteConnection,
+    author: &Member,
+    to: &[String],
+) -> Result<Group, SendError> {
+    let known = existing_members(conn, to).await?;
+    let unknown: Vec<&str> = to
+        .iter()
+        .filter(|id| !known.contains(id))
+        .map(String::as_str)
+        .collect();
+    if !unknown.is_empty() {
+        return Err(SendError::UnknownMember(format!(
+            "no member has the id {}",
+            unknown.join(", ")
+        )));
+    }
+    let mut members = to.to_vec();
+    members.push(author.id.clone());
+    members.sort();
+    let id = group::find_or_create(conn, &members).await?;
+    Ok(Group { id, members })
+}
+
+/// The members `draft` mentions (other than its author), and the ids that name nobody. In a
+/// private group every member mentioned must be in it: a mention can't widen it.
+async fn resolve_mentions(
+    conn: &mut SqliteConnection,
+    author: &Member,
+    draft: &Draft,
+    group: Option<&Group>,
+) -> Result<(Vec<String>, Vec<String>), SendError> {
+    let named: Vec<String> = draft
+        .mentions
+        .iter()
+        .filter(|id| **id != author.id)
+        .cloned()
+        .collect();
+    let members = existing_members(conn, &named).await?;
+    let unknown = named
+        .into_iter()
+        .filter(|id| !members.contains(id))
+        .collect();
+    if let Some(group) = group {
+        let outside: Vec<&str> = members
+            .iter()
+            .filter(|id| !group.members.contains(id))
+            .map(String::as_str)
+            .collect();
+        if !outside.is_empty() {
+            return Err(SendError::MentionOutsideGroup(format!(
+                "{} is not in this private message's group, so it can't be mentioned; \
+                 a private message can't be widened",
+                outside.join(", ")
+            )));
+        }
+    }
+    Ok((members, unknown))
+}
+
+/// Saves a new message's tags and the members it mentions.
+async fn save_details(
+    conn: &mut SqliteConnection,
+    seq: i64,
+    draft: &Draft,
+    mentioned: &[String],
+) -> Result<()> {
+    for tag in &draft.tags {
+        sqlx::query!(
+            r#"insert into "message_tag" ("message_seq", "tag") values ($1, $2)"#,
+            seq,
+            tag
+        )
+        .execute(&mut *conn)
+        .await
+        .context("saving a tag")?;
+    }
+    for member in mentioned {
+        sqlx::query!(
+            r#"insert into "message_mention" ("message_seq", "member_id") values ($1, $2)"#,
+            seq,
+            member
+        )
+        .execute(&mut *conn)
+        .await
+        .context("saving a mention")?;
+    }
+    Ok(())
 }
 
 /// The most recent public messages, newest first, at most `limit`.
@@ -277,8 +578,10 @@ pub(crate) async fn recent(conn: &mut SqliteConnection, limit: i64) -> Result<Ve
         r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
                   m."full_chars", m."sent_at",
                   (select json_group_array(t."tag") from "message_tag" t
-                   where t."message_seq" = m."seq") as "tags!: String"
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id", null as "to_json?: String"
            from "message" m left join "member" a on a."id" = m."author_id"
+           where m."group_id" is null
            order by m."seq" desc limit $1"#,
         limit
     )
@@ -290,10 +593,16 @@ pub(crate) async fn recent(conn: &mut SqliteConnection, limit: i64) -> Result<Ve
     .collect()
 }
 
-/// How many messages use each tag.
-pub(crate) async fn tag_counts(conn: &mut SqliteConnection) -> Result<BTreeMap<String, i64>> {
+/// How many messages `member_id` can see use each tag.
+pub(crate) async fn tag_counts(
+    conn: &mut SqliteConnection,
+    member_id: &str,
+) -> Result<BTreeMap<String, i64>> {
     let rows = sqlx::query!(
-        r#"select "tag", count(*) as "count!: i64" from "message_tag" group by "tag""#
+        r#"select t."tag", count(*) as "count!: i64" from "message_tag" t
+           join "message_visible" v on v."message_seq" = t."message_seq" and v."member_id" = $1
+           group by t."tag""#,
+        member_id
     )
     .fetch_all(conn)
     .await
@@ -301,39 +610,82 @@ pub(crate) async fn tag_counts(conn: &mut SqliteConnection) -> Result<BTreeMap<S
     Ok(rows.into_iter().map(|row| (row.tag, row.count)).collect())
 }
 
-/// The messages with these ids, in full and in the order asked for; an id nobody can see (no such
-/// message, or one retention removed) is left out.
-pub(crate) async fn full(conn: &mut SqliteConnection, ids: &[String]) -> Result<Vec<FullMessage>> {
+/// The messages with these ids that `member_id` can see, in full and in the order asked for; an id
+/// the member can't see (no such message, a private one it isn't in, or one retention removed) is
+/// left out, so the member can't tell which.
+pub(crate) async fn full(
+    conn: &mut SqliteConnection,
+    member_id: &str,
+    ids: &[String],
+) -> Result<Vec<FullMessage>> {
     let ids_json = serde_json::to_string(ids).context("writing the ids")?;
     let rows = sqlx::query_as!(
         Row,
         r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
                   m."full_chars", m."sent_at",
                   (select json_group_array(t."tag") from "message_tag" t
-                   where t."message_seq" = m."seq") as "tags!: String"
-           from "message" m left join "member" a on a."id" = m."author_id"
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  (select json_group_array(g."member_id") from "private_group_member" g
+                   where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                      as "to_json?: String"
+           from "message" m
+           join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $2
+           left join "member" a on a."id" = m."author_id"
            where m."id" in (select "value" from json_each($1))"#,
-        ids_json
+        ids_json,
+        member_id
     )
     .fetch_all(&mut *conn)
     .await
     .context("reading the messages")?;
     let texts: HashMap<String, String> = sqlx::query!(
-        r#"select "id", "full" as "full!" from "message"
-           where "full" is not null and "id" in (select "value" from json_each($1))"#,
-        ids_json
+        r#"select m."id", m."full" as "full!" from "message" m
+           join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $2
+           where m."full" is not null and m."id" in (select "value" from json_each($1))"#,
+        ids_json,
+        member_id
     )
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await
     .context("reading the full texts")?
     .into_iter()
     .map(|row| (row.id, row.full))
     .collect();
+    let mut mentions: HashMap<String, Vec<Author>> = HashMap::new();
+    for row in sqlx::query!(
+        r#"select m."id", mm."member_id", a."name"
+           from "message_mention" mm
+           join "message" m on m."seq" = mm."message_seq"
+           join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $2
+           left join "member" a on a."id" = mm."member_id"
+           where m."id" in (select "value" from json_each($1))
+           order by mm."member_id""#,
+        ids_json,
+        member_id
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the mentions")?
+    {
+        mentions.entry(row.id).or_default().push(Author {
+            id: row.member_id,
+            name: row.name,
+        });
+    }
     let mut by_id = HashMap::new();
     for row in rows {
         let message = row.into_message()?;
         let full = texts.get(&message.id).cloned();
-        by_id.insert(message.id.clone(), FullMessage { message, full });
+        let mentions = mentions.remove(&message.id).unwrap_or_default();
+        by_id.insert(
+            message.id.clone(),
+            FullMessage {
+                message,
+                full,
+                mentions,
+            },
+        );
     }
     Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
 }
@@ -376,9 +728,11 @@ pub(crate) async fn following_after(
         r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
                   m."full_chars", m."sent_at",
                   (select json_group_array(t."tag") from "message_tag" t
-                   where t."message_seq" = m."seq") as "tags!: String"
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  null as "to_json?: String"
            from "message" m left join "member" a on a."id" = m."author_id"
-           where m."seq" > $2 and m."author_id" <> $1
+           where m."seq" > $2 and m."author_id" <> $1 and m."group_id" is null
              and exists (select 1 from "message_tag" t
                          join "member_follow" f on f."tag" = t."tag"
                          where t."message_seq" = m."seq" and f."member_id" = $1)
@@ -437,14 +791,65 @@ pub(crate) async fn catch_up(
 mod tests {
     use sqlx::SqlitePool;
 
+    use jiff::Timestamp;
+    use sqlx::SqliteConnection;
+
     use super::{
-        CheckError, Draft, add, catch_up, check_draft, check_tags, following_after, full, recent,
-        tag_counts,
+        CheckError, Draft, Message, SendError, Sent, catch_up, check_draft, check_tags,
+        following_after, full, recent, send, tag_counts,
     };
     use crate::clock::Clock;
     use crate::config::Limits;
     use crate::follow;
     use crate::member::{self, Member};
+
+    /// Sends a message and returns it.
+    async fn add(
+        conn: &mut SqliteConnection,
+        now: Timestamp,
+        author: &Member,
+        draft: &Draft,
+    ) -> Result<Message, SendError> {
+        send(conn, now, author, draft)
+            .await
+            .map(|sent| sent.message)
+    }
+
+    /// A message from `author` to these members, privately.
+    fn private(author: &Member, to: &[&Member], short: &str, labels: &[&str]) -> Draft {
+        let to = to.iter().map(|member| member.id.clone()).collect();
+        draft(short, None, labels)
+            .addressed(&Limits::default(), &author.id, Some(to), None)
+            .unwrap()
+    }
+
+    /// A reply from `author` to the message with this id.
+    fn reply(author: &Member, to: &str, short: &str) -> Draft {
+        draft(short, None, &[])
+            .addressed(&Limits::default(), &author.id, None, Some(to.to_owned()))
+            .unwrap()
+    }
+
+    fn now() -> Timestamp {
+        Clock::frozen("2026-12-17T10:00:00Z").now()
+    }
+
+    fn ids(messages: &[Message]) -> Vec<&str> {
+        messages.iter().map(|message| message.id.as_str()).collect()
+    }
+
+    async fn sent(conn: &mut SqliteConnection, author: &Member, draft: &Draft) -> Sent {
+        send(conn, now(), author, draft).await.unwrap()
+    }
+
+    fn refusal(error: &SendError) -> &'static str {
+        match error {
+            SendError::NotVisible(_) => "not_visible",
+            SendError::UnknownMember(_) => "unknown_member",
+            SendError::MentionOutsideGroup(_) => "mention_outside_group",
+            SendError::Internal(_) => "internal",
+        }
+    }
 
     fn tags(tags: &[&str]) -> Vec<String> {
         tags.iter().map(|&tag| tag.to_owned()).collect()
@@ -598,7 +1003,7 @@ mod tests {
             .unwrap();
 
         let asked = vec![two.id.clone(), "msg_0000000000".to_owned(), one.id.clone()];
-        let found = full(&mut conn, &asked).await.unwrap();
+        let found = full(&mut conn, &author.id, &asked).await.unwrap();
 
         assert_eq!(found.len(), 2);
         assert_eq!(
@@ -637,7 +1042,7 @@ mod tests {
                 .unwrap();
         }
 
-        let counts = tag_counts(&mut conn).await.unwrap();
+        let counts = tag_counts(&mut conn, &author.id).await.unwrap();
 
         assert_eq!(
             counts.into_iter().collect::<Vec<_>>(),
@@ -788,5 +1193,229 @@ mod tests {
                 .following
                 .is_empty()
         );
+    }
+    #[sqlx::test]
+    async fn a_private_message_is_seen_only_by_its_group_in_every_list(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b, c) = (
+            member(&pool, "a").await,
+            member(&pool, "b").await,
+            member(&pool, "c").await,
+        );
+        let follows = tags(&["x"]);
+        for who in [&b, &c] {
+            follow::replace(&mut conn, &who.id, &follows).await.unwrap();
+        }
+        let secret = sent(&mut conn, &a, &private(&a, &[&b], "secret", &["x"])).await;
+        let open = sent(&mut conn, &a, &draft("open", None, &["x"])).await;
+
+        // Public lists never hold it, for anyone.
+        assert_eq!(
+            ids(&recent(&mut conn, 10).await.unwrap()),
+            [open.message.id.as_str()]
+        );
+        for who in [&b, &c] {
+            let page = following_after(&mut conn, &who.id, &follows, 0, 100)
+                .await
+                .unwrap();
+            assert_eq!(
+                page.following["x"],
+                std::slice::from_ref(&open.message),
+                "{}",
+                who.id
+            );
+        }
+        // The tag counts and lookups by id show it to the group and nobody else.
+        let counts = |who: &Member| tag_counts_of(&pool, who.id.clone());
+        assert_eq!(counts(&a).await, 2);
+        assert_eq!(counts(&b).await, 2);
+        assert_eq!(counts(&c).await, 1);
+        let asked = vec![secret.message.id.clone()];
+        for (who, found) in [(&a, 1), (&b, 1), (&c, 0)] {
+            let got = full(&mut conn, &who.id, &asked).await.unwrap();
+            assert_eq!(got.len(), found, "{}", who.id);
+        }
+        assert_eq!(secret.message.to, Some(vec![b.id.clone()]));
+    }
+
+    async fn tag_counts_of(pool: &SqlitePool, member_id: String) -> i64 {
+        let mut conn = pool.acquire().await.unwrap();
+        tag_counts(&mut conn, &member_id).await.unwrap()["x"]
+    }
+
+    #[sqlx::test]
+    async fn the_same_members_are_one_group_whoever_writes_to_whom(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b, c) = (
+            member(&pool, "a").await,
+            member(&pool, "b").await,
+            member(&pool, "c").await,
+        );
+        sent(&mut conn, &a, &private(&a, &[&b], "one", &[])).await;
+        sent(&mut conn, &b, &private(&b, &[&a], "two", &[])).await;
+        sent(&mut conn, &a, &private(&a, &[&b, &c], "three", &[])).await;
+
+        let groups = sqlx::query_scalar!(r#"select count(*) as "n!: i64" from "private_group""#)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+
+        assert_eq!(groups, 2);
+    }
+
+    #[sqlx::test]
+    async fn a_reply_has_its_roots_thread_and_group_and_is_private_to_the_same_members(
+        pool: SqlitePool,
+    ) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b, c) = (
+            member(&pool, "a").await,
+            member(&pool, "b").await,
+            member(&pool, "c").await,
+        );
+        let root = sent(&mut conn, &a, &private(&a, &[&b], "root", &[]))
+            .await
+            .message;
+
+        let answer = sent(&mut conn, &b, &reply(&b, &root.id, "answer"))
+            .await
+            .message;
+        let again = sent(&mut conn, &a, &reply(&a, &answer.id, "again"))
+            .await
+            .message;
+
+        assert_eq!(answer.reply_to.as_deref(), Some(root.id.as_str()));
+        assert_eq!(answer.thread, root.id);
+        assert_eq!(again.reply_to.as_deref(), Some(answer.id.as_str()));
+        assert_eq!(again.thread, root.id);
+        // A reply lists the group without its own author.
+        assert_eq!(answer.to, Some(vec![a.id.clone()]));
+        assert_eq!(again.to, Some(vec![b.id.clone()]));
+        let asked = vec![answer.id.clone(), again.id.clone()];
+        assert_eq!(full(&mut conn, &c.id, &asked).await.unwrap().len(), 0);
+        assert_eq!(full(&mut conn, &b.id, &asked).await.unwrap().len(), 2);
+        // The outsider can't reply: it can't see what it would answer.
+        let refused = send(&mut conn, now(), &c, &reply(&c, &root.id, "hi"))
+            .await
+            .unwrap_err();
+        assert_eq!(refusal(&refused), "not_visible");
+        let missing = send(&mut conn, now(), &c, &reply(&c, "msg_0000000000", "hi"))
+            .await
+            .unwrap_err();
+        assert_eq!(refusal(&missing), "not_visible");
+    }
+
+    #[test]
+    fn a_reply_cant_set_to_and_to_is_not_empty_not_you_and_within_the_limit() {
+        let limits = Limits::default();
+        let base = || draft("s", None, &[]);
+        let to = |ids: &[&str]| Some(tags(ids));
+
+        let with_reply = base().addressed(
+            &limits,
+            "m_aaaaaa",
+            to(&["m_bbbbbb"]),
+            Some("msg_0123456789".into()),
+        );
+        let empty = base().addressed(&limits, "m_aaaaaa", to(&[]), None);
+        let myself = base().addressed(&limits, "m_aaaaaa", to(&["m_aaaaaa"]), None);
+        let crowd: Vec<String> = (0..33).map(|n| format!("m_{n:06}")).collect();
+        let many = base().addressed(&limits, "m_aaaaaa", Some(crowd.clone()), None);
+        let at_the_limit = base().addressed(&limits, "m_aaaaaa", Some(crowd[..32].to_vec()), None);
+        let repeated = base()
+            .addressed(&limits, "m_aaaaaa", to(&["m_bbbbbb", "m_bbbbbb"]), None)
+            .unwrap();
+
+        assert_eq!(code(&with_reply.unwrap_err()), "invalid");
+        assert_eq!(code(&empty.unwrap_err()), "invalid");
+        assert_eq!(code(&myself.unwrap_err()), "invalid");
+        assert_eq!(code(&many.unwrap_err()), "too_large");
+        assert!(at_the_limit.is_ok());
+        assert_eq!(repeated.to, Some(tags(&["m_bbbbbb"])));
+    }
+
+    #[sqlx::test]
+    async fn an_unknown_recipient_is_refused_and_stores_nothing(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b) = (member(&pool, "a").await, member(&pool, "b").await);
+        let to = vec![b.id.clone(), "m_zzzzzz".to_owned()];
+        let draft = draft("s", None, &[])
+            .addressed(&Limits::default(), &a.id, Some(to), None)
+            .unwrap();
+
+        let error = send(&mut conn, now(), &a, &draft).await.unwrap_err();
+
+        assert_eq!(refusal(&error), "unknown_member");
+        assert!(error.to_string().contains("m_zzzzzz"));
+        assert!(!error.to_string().contains(&b.id));
+        assert_eq!(super::latest_seq(&mut conn).await.unwrap(), 0);
+    }
+
+    #[sqlx::test]
+    async fn a_mention_outside_a_private_group_is_refused_and_one_inside_is_not(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b, c) = (
+            member(&pool, "a").await,
+            member(&pool, "b").await,
+            member(&pool, "c").await,
+        );
+        let outside = draft(&format!("hi @{}", c.id), None, &[])
+            .addressed(&Limits::default(), &a.id, Some(vec![b.id.clone()]), None)
+            .unwrap();
+        let inside = draft(
+            &format!("hi @{}", b.id),
+            Some(&format!("and @{}", a.id)),
+            &[],
+        )
+        .addressed(&Limits::default(), &a.id, Some(vec![b.id.clone()]), None)
+        .unwrap();
+
+        let refused = send(&mut conn, now(), &a, &outside).await.unwrap_err();
+        let allowed = sent(&mut conn, &a, &inside).await;
+
+        assert_eq!(refusal(&refused), "mention_outside_group");
+        assert!(refused.to_string().contains(&c.id));
+        assert_eq!(super::latest_seq(&mut conn).await.unwrap(), 1);
+        assert_eq!(allowed.unknown_mentions, Vec::<String>::new());
+    }
+
+    #[sqlx::test]
+    async fn a_mention_of_nobody_is_reported_and_a_member_mentioned_is_stored(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b, c) = (
+            member(&pool, "a").await,
+            member(&pool, "b").await,
+            member(&pool, "c").await,
+        );
+        let text = format!("@{} @m_zzzzzz and myself @{}", b.id, a.id);
+        let mentioning = draft(&text, Some(&format!("also @{}", c.id)), &[]);
+
+        let result = sent(&mut conn, &a, &mentioning).await;
+
+        assert_eq!(result.unknown_mentions, ["m_zzzzzz"]);
+        let found = full(&mut conn, &a.id, std::slice::from_ref(&result.message.id))
+            .await
+            .unwrap();
+        let mut mentioned = vec![b.id.as_str(), c.id.as_str()];
+        mentioned.sort_unstable();
+        let got: Vec<&str> = found[0].mentions.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(got, mentioned);
+        assert!(found[0].mentions.iter().all(|m| m.name.is_some()));
+    }
+
+    #[sqlx::test]
+    async fn a_removed_members_group_keeps_its_members(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b) = (member(&pool, "a").await, member(&pool, "b").await);
+        let root = sent(&mut conn, &a, &private(&a, &[&b], "root", &[]))
+            .await
+            .message;
+
+        assert!(member::remove(&mut conn, now(), &b.id).await.unwrap());
+        let later = sent(&mut conn, &a, &reply(&a, &root.id, "still here"))
+            .await
+            .message;
+
+        assert_eq!(later.to, Some(vec![b.id.clone()]));
     }
 }
