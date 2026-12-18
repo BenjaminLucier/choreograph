@@ -1,4 +1,4 @@
-//! `choreograph member ...`: managing the members from the command line.
+//! `choreography member ...`: managing the members from the command line.
 //!
 //! The result of a command goes to stdout, so a script can read it; confirmations and notes go
 //! to stderr.
@@ -85,7 +85,7 @@ async fn list(conn: &mut SqliteConnection, json: bool) -> Result<()> {
         writeln!(
             anstream::stderr(),
             "No members yet. Add one with {}.",
-            theme::paint(theme::INFO, "choreograph member add")
+            theme::paint(theme::INFO, "choreography member add")
         )?;
         return Ok(());
     }

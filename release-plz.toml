@@ -3,7 +3,8 @@ changelog_update = true
 # Publish only when a release PR merges, so a version bumped by hand (a breaking change in a
 # 0.x crate) waits for the release PR and its changelog instead of publishing on merge.
 release_always = false
-# No semver_check: choreograph has no library target, and cargo-semver-checks only checks libraries.
+# No semver_check: choreography has no library target, and cargo-semver-checks only checks
+# libraries.
 # Only feat/fix/perf commits (including `feat!:`) trigger a release PR, so
 # docs, ci and chore changes (even to packaged files like the README) don't.
 release_commits = "^(feat|fix|perf)[(!:]"

@@ -4,11 +4,11 @@
 use std::path::Path;
 use std::process::Command;
 
-/// `choreograph` in `dir`, with no `CHOREOGRAPH_*` settings leaking in from the environment.
-pub fn choreograph(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_choreograph"));
+/// `choreography` in `dir`, with no `CHOREOGRAPHY_*` settings leaking in from the environment.
+pub fn choreography(dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_choreography"));
     for (key, _) in std::env::vars() {
-        if key.starts_with("CHOREOGRAPH_") || key == "RUST_LOG" {
+        if key.starts_with("CHOREOGRAPHY_") || key == "RUST_LOG" {
             command.env_remove(key);
         }
     }

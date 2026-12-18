@@ -16,17 +16,17 @@ use figment::Figment;
 use figment::providers::{Env, Format, Serialized, Toml};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// The prefix of every setting's environment variable: `CHOREOGRAPH_LIMITS__SHORT_CHARS`.
-const ENV_PREFIX: &str = "CHOREOGRAPH_";
+/// The prefix of every setting's environment variable: `CHOREOGRAPHY_LIMITS__SHORT_CHARS`.
+const ENV_PREFIX: &str = "CHOREOGRAPHY_";
 
-/// A commented `choreograph.toml` of every default, written by `config init`. A test keeps it in
+/// A commented `choreography.toml` of every default, written by `config init`. A test keeps it in
 /// step with [`Config::default`].
-pub(crate) const TEMPLATE: &str = r#"# choreograph.toml: every key is optional; these are the defaults.
-# Uncomment a line to change it. The environment (CHOREOGRAPH_RETENTION,
-# CHOREOGRAPH_LIMITS__SHORT_CHARS) and the flags of `choreograph serve` override this file.
+pub(crate) const TEMPLATE: &str = r#"# choreography.toml: every key is optional; these are defaults.
+# Uncomment a line to change it. The environment (CHOREOGRAPHY_RETENTION,
+# CHOREOGRAPHY_LIMITS__SHORT_CHARS) and the flags of `choreography serve` override this file.
 
 # addr = "127.0.0.1:4790"
-# db = "choreograph.db"
+# db = "choreography.db"
 # retention = "7d"            # "1h", "30d", or "forever"
 # log_format = "pretty"       # or "json"
 
@@ -45,7 +45,7 @@ pub(crate) const TEMPLATE: &str = r#"# choreograph.toml: every key is optional; 
 # per_member_burst = 50
 "#;
 
-/// Everything `choreograph serve` is set by. Each field has a default, so a key left out of
+/// Everything `choreography serve` is set by. Each field has a default, so a key left out of
 /// every layer keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -66,7 +66,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 4790)),
-            db: PathBuf::from("choreograph.db"),
+            db: PathBuf::from("choreography.db"),
             retention: Retention::default(),
             log_format: LogFormat::default(),
             limits: Limits::default(),
@@ -209,7 +209,7 @@ impl<'de> Deserialize<'de> for Retention {
 
 impl Config {
     /// The settings `serve` runs with: the defaults, then the file at `path` (a missing file is
-    /// fine), then `CHOREOGRAPH_*` variables, then the flags that were given.
+    /// fine), then `CHOREOGRAPHY_*` variables, then the flags that were given.
     pub(crate) fn load(path: &Path, flags: &impl Serialize) -> Result<Self> {
         let mut figment = Figment::new();
         // figment 0.10.19's `file_exact` fails on a missing file, so a file that isn't there is
@@ -219,7 +219,7 @@ impl Config {
             figment = figment.merge(Toml::file_exact(path));
         }
         figment
-            // `CHOREOGRAPH_CONFIG` names the file, not a setting; clap reads it.
+            // `CHOREOGRAPHY_CONFIG` names the file, not a setting; clap reads it.
             .merge(Env::prefixed(ENV_PREFIX).split("__").ignore(&["config"]))
             .merge(Serialized::defaults(flags))
             .extract()
@@ -245,7 +245,7 @@ mod tests {
     }
 
     fn load() -> anyhow::Result<Config> {
-        Config::load("choreograph.toml".as_ref(), &ServeFlags::default())
+        Config::load("choreography.toml".as_ref(), &ServeFlags::default())
     }
 
     #[test]
@@ -328,7 +328,7 @@ mod tests {
     fn the_file_beats_the_default() {
         Jail::expect_with(|jail| {
             jail.create_file(
-                "choreograph.toml",
+                "choreography.toml",
                 "retention = \"30d\"\n[limits]\nshort_chars = 100\n",
             )?;
             let config = load().unwrap();
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn a_file_in_a_parent_directory_is_not_read() {
         Jail::expect_with(|jail| {
-            jail.create_file("choreograph.toml", "retention = \"30d\"\n")?;
+            jail.create_file("choreography.toml", "retention = \"30d\"\n")?;
             jail.create_dir("board")?;
             std::env::set_current_dir(jail.directory().join("board")).map_err(|e| e.to_string())?;
             assert_eq!(load().unwrap(), Config::default());
@@ -357,8 +357,8 @@ mod tests {
     #[test]
     fn an_environment_variable_beats_the_file() {
         Jail::expect_with(|jail| {
-            jail.create_file("choreograph.toml", "retention = \"30d\"\n")?;
-            jail.set_env("CHOREOGRAPH_RETENTION", "1h");
+            jail.create_file("choreography.toml", "retention = \"30d\"\n")?;
+            jail.set_env("CHOREOGRAPHY_RETENTION", "1h");
             assert_eq!(load().unwrap().retention.to_string(), "1h");
             Ok(())
         });
@@ -367,13 +367,13 @@ mod tests {
     #[test]
     fn a_flag_beats_an_environment_variable() {
         Jail::expect_with(|jail| {
-            jail.set_env("CHOREOGRAPH_RETENTION", "1h");
-            jail.set_env("CHOREOGRAPH_LOG_FORMAT", "json");
+            jail.set_env("CHOREOGRAPHY_RETENTION", "1h");
+            jail.set_env("CHOREOGRAPHY_LOG_FORMAT", "json");
             let flags = ServeFlags {
                 retention: Some(Retention::Forever),
                 ..ServeFlags::default()
             };
-            let config = Config::load("choreograph.toml".as_ref(), &flags).unwrap();
+            let config = Config::load("choreography.toml".as_ref(), &flags).unwrap();
             assert_eq!(config.retention, Retention::Forever);
             // A flag that wasn't given leaves the layer below alone.
             assert_eq!(config.log_format, LogFormat::Json);
@@ -384,7 +384,7 @@ mod tests {
     #[test]
     fn a_nested_environment_variable_lands_on_its_own_key() {
         Jail::expect_with(|jail| {
-            jail.set_env("CHOREOGRAPH_LIMITS__SHORT_CHARS", "99");
+            jail.set_env("CHOREOGRAPHY_LIMITS__SHORT_CHARS", "99");
             let config = load().unwrap();
             assert_eq!(config.limits.short_chars, 99);
             assert_eq!(config.limits.tag_chars, 32);
@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn the_config_variable_names_the_file_and_is_not_a_setting() {
         Jail::expect_with(|jail| {
-            jail.set_env("CHOREOGRAPH_CONFIG", "elsewhere.toml");
+            jail.set_env("CHOREOGRAPHY_CONFIG", "elsewhere.toml");
             assert!(load().is_ok());
             Ok(())
         });
@@ -405,12 +405,12 @@ mod tests {
     fn an_unknown_key_in_the_file_is_refused_and_named() {
         Jail::expect_with(|jail| {
             jail.create_file(
-                "choreograph.toml",
+                "choreography.toml",
                 "retention = \"7d\"\nretenshun = \"1h\"\n",
             )?;
             let message = format!("{:#}", load().unwrap_err());
             assert!(message.contains("retenshun"), "{message}");
-            assert!(message.contains("choreograph.toml"), "{message}");
+            assert!(message.contains("choreography.toml"), "{message}");
             Ok(())
         });
     }
@@ -418,7 +418,7 @@ mod tests {
     #[test]
     fn a_bad_value_names_its_key_and_its_source() {
         Jail::expect_with(|jail| {
-            jail.set_env("CHOREOGRAPH_RETENTION", "soon");
+            jail.set_env("CHOREOGRAPHY_RETENTION", "soon");
             let message = format!("{:#}", load().unwrap_err());
             assert!(message.contains("RETENTION"), "{message}");
             assert!(message.contains("environment variable"), "{message}");

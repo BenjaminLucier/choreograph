@@ -17,7 +17,7 @@ use tempfile::TempDir;
 
 mod common;
 
-use common::choreograph;
+use common::choreography;
 
 type Client = RunningService<RoleClient, ()>;
 
@@ -27,7 +27,7 @@ struct Issued {
     token: String,
 }
 
-/// A running `choreograph serve` on a free port, with its own database. Killed when dropped.
+/// A running `choreography serve` on a free port, with its own database. Killed when dropped.
 struct Board {
     dir: TempDir,
     child: Child,
@@ -37,11 +37,11 @@ struct Board {
 }
 
 impl Board {
-    /// Starts a server whose `choreograph.toml` holds `config`.
+    /// Starts a server whose `choreography.toml` holds `config`.
     fn start(config: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("choreograph.toml"), config).unwrap();
-        let mut child = choreograph(dir.path())
+        std::fs::write(dir.path().join("choreography.toml"), config).unwrap();
+        let mut child = choreography(dir.path())
             .args(["serve", "--addr", "127.0.0.1:0"])
             .stdout(Stdio::piped())
             .spawn()
@@ -91,7 +91,7 @@ impl Board {
         format!("http://127.0.0.1:{}/mcp", self.port)
     }
 
-    /// Runs `choreograph args...` in the board's directory and returns its stdout.
+    /// Runs `choreography args...` in the board's directory and returns its stdout.
     fn run(&self, args: &[&str]) -> String {
         stdout(self.dir.path(), args)
     }
@@ -156,9 +156,9 @@ impl Drop for Board {
     }
 }
 
-/// Runs `choreograph args...` in `dir` and returns its stdout, failing the test if it fails.
+/// Runs `choreography args...` in `dir` and returns its stdout, failing the test if it fails.
 fn stdout(dir: &Path, args: &[&str]) -> String {
-    let output = choreograph(dir).args(args).output().unwrap();
+    let output = choreography(dir).args(args).output().unwrap();
     assert!(
         output.status.success(),
         "{args:?} failed: {}",

@@ -1,22 +1,22 @@
-//! The `choreograph` binary, the way a person runs it, in a temporary working directory.
+//! The `choreography` binary, the way a person runs it, in a temporary working directory.
 
 use assert_cmd::assert::OutputAssertExt;
 use predicates::str::contains;
 
 mod common;
 
-use common::choreograph;
+use common::choreography;
 
 #[test]
 fn config_init_then_show_prints_the_defaults() {
     let dir = tempfile::tempdir().unwrap();
-    choreograph(dir.path())
+    choreography(dir.path())
         .args(["config", "init"])
         .assert()
         .success();
-    assert!(dir.path().join("choreograph.toml").exists());
+    assert!(dir.path().join("choreography.toml").exists());
 
-    let shown = choreograph(dir.path())
+    let shown = choreography(dir.path())
         .args(["config", "show"])
         .output()
         .unwrap();
@@ -24,7 +24,7 @@ fn config_init_then_show_prints_the_defaults() {
     let shown = String::from_utf8(shown.stdout).unwrap();
     for line in [
         "addr = \"127.0.0.1:4790\"",
-        "db = \"choreograph.db\"",
+        "db = \"choreography.db\"",
         "retention = \"7d\"",
         "log_format = \"pretty\"",
         "short_chars = 280",
@@ -37,14 +37,14 @@ fn config_init_then_show_prints_the_defaults() {
 #[test]
 fn config_init_refuses_to_overwrite_a_file() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("choreograph.toml");
+    let path = dir.path().join("choreography.toml");
     std::fs::write(&path, "retention = \"1h\"\n").unwrap();
-    choreograph(dir.path())
+    choreography(dir.path())
         .args(["config", "init"])
         .assert()
         .failure()
         .code(1)
-        .stderr(contains("error: choreograph.toml already exists"));
+        .stderr(contains("error: choreography.toml already exists"));
     assert_eq!(
         std::fs::read_to_string(path).unwrap(),
         "retention = \"1h\"\n"
@@ -55,7 +55,7 @@ fn config_init_refuses_to_overwrite_a_file() {
 fn config_show_reads_the_file_given_with_config() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("board.toml"), "retention = \"forever\"\n").unwrap();
-    choreograph(dir.path())
+    choreography(dir.path())
         .args(["--config", "board.toml", "config", "show"])
         .assert()
         .success()
@@ -65,7 +65,7 @@ fn config_show_reads_the_file_given_with_config() {
 #[test]
 fn a_hook_command_says_it_isnt_built_yet_and_exits_1() {
     let dir = tempfile::tempdir().unwrap();
-    choreograph(dir.path())
+    choreography(dir.path())
         .args(["hook", "install", "claude-code"])
         .assert()
         .failure()
@@ -76,8 +76,8 @@ fn a_hook_command_says_it_isnt_built_yet_and_exits_1() {
 #[test]
 fn an_unknown_key_in_the_file_stops_the_command_naming_it() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("choreograph.toml"), "retenshun = \"1h\"\n").unwrap();
-    choreograph(dir.path())
+    std::fs::write(dir.path().join("choreography.toml"), "retenshun = \"1h\"\n").unwrap();
+    choreography(dir.path())
         .args(["config", "show"])
         .assert()
         .failure()
@@ -121,7 +121,7 @@ fn serve_answers_its_health_route() {
         .unwrap()
         .port();
     let dir = tempfile::tempdir().unwrap();
-    let mut command = choreograph(dir.path());
+    let mut command = choreography(dir.path());
     command
         .args(["serve", "--addr", &format!("127.0.0.1:{port}")])
         .stdout(std::process::Stdio::null());

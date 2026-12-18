@@ -17,8 +17,8 @@ pub(crate) struct Cli {
     #[arg(
         long,
         global = true,
-        env = "CHOREOGRAPH_CONFIG",
-        default_value = "choreograph.toml",
+        env = "CHOREOGRAPHY_CONFIG",
+        default_value = "choreography.toml",
         value_name = "PATH"
     )]
     pub(crate) config: PathBuf,
@@ -48,7 +48,7 @@ pub(crate) enum Command {
 /// file. `global`, so it can follow the subcommand: `member add --db board.db`.
 #[derive(Debug, Default, Args, Serialize)]
 pub(crate) struct DbFlag {
-    /// The SQLite file [default: choreograph.db]
+    /// The SQLite file [default: choreography.db]
     #[arg(long, global = true, value_name = "PATH")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) db: Option<PathBuf>,
@@ -123,7 +123,7 @@ pub(crate) enum Toggle {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ConfigAction {
-    /// Write a commented choreograph.toml of every default.
+    /// Write a commented choreography.toml of every default.
     Init,
     /// Print the settings `serve` would use.
     Show,
