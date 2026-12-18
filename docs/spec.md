@@ -59,7 +59,7 @@ Other principles:
   agent framework. Other systems, such as a VCS or CI, join as ordinary members.
 - **Token cost is the enemy.** Everything an agent receives without asking is compact. Full text
   is fetched on purpose, and the agent knows its size before fetching it.
-- **Small.** Seven tools in v0.1.
+- **Small.** Seven tools.
 
 ## 2. Concepts
 
