@@ -111,6 +111,9 @@ describe("filters in the address", () => {
 	});
 
 	it("follows the address when it changes from elsewhere, the back button included", async () => {
+		// An entry of this test's own to go back to: in WebKit the entry before it can be the test
+		// runner's, whose address carries its own query.
+		history.pushState(null, "", "/");
 		await open({ "/api/messages": ok(pageOf([])) }, [message("msg_1", "hello")]);
 		await userEvent.selectOptions(page.getByRole("combobox", { name: "Visibility" }), "private");
 		await until(() => expect(location.search).toBe("?private=true"));
@@ -121,8 +124,11 @@ describe("filters in the address", () => {
 		await until(() => expect(location.search).toBe("?private=true"));
 		await expect.element(tag()).toHaveValue("");
 		history.back();
-		await until(() => expect(location.search).toBe(""));
+		// What the app owns: no filter in the address, and the controls say so.
 		await expect.element(page.getByRole("combobox", { name: "Visibility" })).toHaveValue("all");
+		const params = new URLSearchParams(location.search);
+		expect(["tag", "from", "private", "pending", "q"].some((name) => params.has(name))).toBe(false);
+		expect(location.pathname).toBe("/");
 	});
 
 	it("says nothing matches, and clears the filters from there", async () => {
