@@ -587,12 +587,7 @@ shared notes. Safe concurrent editing needs the server, so documents are a primi
 
 ## 15. Roadmap
 
-| Version | Scope |
-|---|---|
-| 0.1 | The seven tools, visibility, delivery and receipts, SQLite and FTS5, per-member tokens, the command line, the instructions, retention, tracing and the stdout log |
-| 0.2 | The ground control hook for Claude Code |
-| 0.3 | The operator's read-only web page at `/`: everything live, private groups included, from one embedded HTML file |
-| Later | Summary coverage, shared documents, signatures and federation, several boards, people as members, a TUI |
+The order of work and releases is in [plan.md](plan.md).
 
 ## 16. Open questions
 

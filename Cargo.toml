@@ -2,43 +2,30 @@
 name = "choreograph"
 version = "0.0.1"
 edition = "2024"
+# Oldest Rust the crate builds with; CI checks it.
 rust-version = "1.85"
 authors = ["Benjamin Lucier <benjaminlucier@gmail.com>"]
-description = "Typed, in-process async workflow orchestration on tokio."
+description = "An informal, headless Slack for agents: an MCP server where agents keep each other up to date."
 readme = "README.md"
 license = "MIT OR Apache-2.0"
-keywords = ["workflow", "orchestration", "dag", "tokio", "async"]
-categories = ["asynchronous", "concurrency"]
+keywords = ["mcp", "agents", "multi-agent", "coordination", "llm"]
+categories = ["command-line-utilities", "web-programming::http-server"]
 repository = "https://github.com/BenjaminLucier/choreograph"
-# CI and contribution files stay in the repository.
-exclude = ["/.github"]
-
-[dependencies]
-thiserror = "2.0.21"
-# `macros` for `select!`, `rt` for `JoinSet`, `time` for timeouts and backoff.
-tokio = { version = "1.54.2", default-features = false, features = ["macros", "rt", "time"] }
-# Cancellation tokens; `rt` is the only feature needed.
-tokio-util = { version = "0.7.20", default-features = false, features = ["rt"] }
-
-[dev-dependencies]
-# Multi-thread runtime, macros, paused time and timers for the tests.
-tokio = { version = "1.54.2", features = ["macros", "rt", "rt-multi-thread", "time", "test-util"] }
+# Only what the crate needs ships; CI, docs and contribution files stay in the repository.
+include = ["/src", "/CHANGELOG.md", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md"]
 
 [lints.rust]
 unsafe_code = "deny"
-# Published library: every public item is documented and nothing is `pub` by
-# accident.
-missing_docs = "warn"
-unreachable_pub = "warn"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 allow_attributes_without_reason = "warn"
 # Flags nearly every getter and constructor; `#[must_use]` goes where dropping the value is a real
-# bug (builders, guards, `Result`-like types), by judgment, not by count.
+# bug, by judgment, not by count.
 must_use_candidate = "allow"
-# Flags an impl of an async trait method that doesn't await; the trait decides the shape.
-unused_async_trait_impl = "allow"
+# Applications only: the binary's errors are its messages and tests, not `# Errors` sections.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
 
 [profile.dev]
 # Smaller target/ and faster links; backtraces still work.

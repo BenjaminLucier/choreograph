@@ -52,7 +52,7 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo clippy --all-targets --locked -- -D warnings
 
   test:
     name: Test (${{ matrix.os }})
@@ -74,7 +74,8 @@ jobs:
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest
-      - run: cargo nextest run --workspace --all-features --locked --lib --no-tests=pass
+      # A binary crate has no doc tests, so nextest runs everything.
+      - run: cargo nextest run --locked --no-tests=pass
       - run: cargo test --doc --workspace --all-features --locked
       - run: cargo nextest run --workspace --all-features --locked --test '*' --no-tests=pass
 
@@ -94,59 +95,11 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # What depending on the crate builds; dev-dependencies may need a newer Rust.
-      - run: cargo check --all-features --locked
+      # What `cargo install` builds; dev-dependencies may need a newer Rust.
+      - run: cargo check --locked
 
-  docs:
-    name: Docs
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      # As docs.rs builds them, failing on broken links and other warnings.
-      RUSTDOCFLAGS: --cfg docsrs -D warnings
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: nightly
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo doc --no-deps --all-features --locked
 
-  semver:
-    name: Semver checks
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with:
-          tool: cargo-semver-checks
-      # Against the latest release on crates.io.
-      - run: cargo semver-checks check-release
 
-  package:
-    name: Publish dry run
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo publish --dry-run --locked
 
   deny:
     name: Dependencies
@@ -160,9 +113,7 @@ jobs:
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-deny
-      - run: cargo deny --locked check bans licenses sources
-      # Known vulnerabilities, as `logos verify dependencies` checks them.
-      - run: cargo deny check advisories
+      - run: cargo deny --locked check
 
   zizmor:
     name: Workflow audit
@@ -181,7 +132,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [fmt, clippy, test, msrv, docs, semver, package, deny, zizmor]
+    needs: [fmt, clippy, test, msrv, deny, zizmor]
     runs-on: ubuntu-latest
     permissions: {}
     steps:

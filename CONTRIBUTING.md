@@ -6,57 +6,48 @@ Thanks for helping out! Bug reports, ideas and pull requests are welcome.
 
 - **Bugs and small fixes:** a PR is welcome, ideally with a failing test.
 - **Features and larger changes:** please open an issue first so we can agree
-  on the approach before you spend time on it. The public API is small on
-  purpose; new combinators and dependencies need a reason.
+  on the approach before you spend time on it. New dependencies need a reason.
 - Keep PRs small and focused, and justify every new dependency.
 - By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Building
 
 You need Rust 1.85 or newer. Tests use [`cargo-nextest`](https://nexte.st/),
-and the checks also use `cargo-deny`, `cargo-semver-checks` and `zizmor`.
+and the checks also use `cargo-deny` and `zizmor`.
 
 ```sh
-cargo run --example pipeline
+cargo run
 ```
 
 ## Checks
 
-CI runs the following, and all must pass. `just check` runs all of it except
-`cargo semver-checks`:
+CI runs the following, and all must pass. `just check` runs all of it:
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo nextest run --workspace --all-features --locked --lib --no-tests=pass
-cargo test --doc --workspace --all-features --locked
-cargo nextest run --workspace --all-features --locked --test '*' --no-tests=pass
-cargo +1.85 check --all-features --locked
-RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo +nightly doc --no-deps --all-features --locked
-cargo semver-checks check-release
+cargo clippy --all-targets --locked -- -D warnings
+cargo nextest run --locked --no-tests=pass
+cargo check --locked    # on the Rust version in Cargo.toml
 cargo publish --dry-run --locked
-cargo deny --locked check bans licenses sources
-cargo deny check advisories
+cargo deny --locked check
 ```
 
 Tests run on Linux, macOS and Windows. A workflow audit
 ([zizmor](https://docs.zizmor.sh/)) checks `.github/workflows/`.
 
-## Tests and docs
+## Tests
 
-- Tests live in `tests/` and use only the public API; inline unit tests cover
-  private helpers only.
-- Doc examples on public items are tested, so keep them compiling.
-- Public API changes need rustdoc, and behaviour changes need a test in the
-  same PR.
+- Tests that need the whole program live in `tests/` and run the real binary; inline unit tests
+  cover pure logic.
+- Behaviour changes need a test in the same PR.
 
 ## Commit messages and PR titles
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/),
 since the changelog is generated from them: `feat:` for new behaviour, `fix:`
 for bugs, and `docs`, `refactor`, `test`, `perf`, `ci` or `chore` for the
-rest. Scope it with the module it touches, as in `feat(retry): add a fixed
-delay`. Mark breaking changes with `!`, as in `feat!: ...`.
+rest. Scope it with the module it touches, as in `feat(config): add a
+listen address`. Mark breaking changes with `!`, as in `feat!: ...`.
 
 PRs are squash-merged, so the **PR title** becomes the commit message, and CI
 checks that it is a Conventional Commit.
