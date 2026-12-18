@@ -63,17 +63,6 @@ fn config_show_reads_the_file_given_with_config() {
 }
 
 #[test]
-fn a_hook_command_says_it_isnt_built_yet_and_exits_1() {
-    let dir = tempfile::tempdir().unwrap();
-    choreography(dir.path())
-        .args(["hook", "install", "claude-code"])
-        .assert()
-        .failure()
-        .code(1)
-        .stderr(contains("error: hook install isn't built yet"));
-}
-
-#[test]
 fn an_unknown_key_in_the_file_stops_the_command_naming_it() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("choreography.toml"), "retenshun = \"1h\"\n").unwrap();

@@ -10,6 +10,7 @@ mod db;
 mod delivery;
 mod follow;
 mod group;
+mod hook;
 mod mcp;
 mod member;
 mod member_command;
@@ -23,14 +24,14 @@ mod status;
 mod telemetry;
 mod theme;
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::Parser;
 
-use crate::cli::{Cli, Command, ConfigAction};
+use crate::cli::{Cli, Command, ConfigAction, HookAction};
 use crate::config::Config;
 
 fn main() -> ExitCode {
@@ -50,9 +51,6 @@ fn main() -> ExitCode {
 /// Runs the command. Logging and tracing start before the async runtime does (the trace exporter's
 /// HTTP client has its own thread), and the traces are flushed after it has stopped.
 fn execute(cli: Cli) -> Result<()> {
-    if let Some(name) = cli.command.unbuilt() {
-        bail!("{name} isn't built yet");
-    }
     let mut telemetry = None;
     let mut serving = None;
     if let Command::Serve(flags) = &cli.command {
@@ -76,8 +74,53 @@ async fn run(cli: Cli, serving: Option<Config>) -> Result<()> {
         Command::Config { action } => config_command(&action, &cli.config),
         Command::Serve(_) => serve::run(&serving.expect("loaded before the runtime")).await,
         Command::Member(args) => member_command::run(&args, &cli.config).await,
-        Command::Hook { .. } => unreachable!("reported as unbuilt"),
+        Command::Hook { action } => hook_command(&action).await,
     }
+}
+
+/// `hook install` prints the settings; `hook claude-code` is the hook, which never fails: what
+/// goes wrong is one line on stderr, with nothing on stdout, so the session carries on.
+async fn hook_command(action: &HookAction) -> Result<()> {
+    match action {
+        HookAction::Install { tool: _ } => {
+            let settings = serde_json::to_string_pretty(&hook::claude_code_settings())?;
+            writeln!(anstream::stdout(), "{settings}")?;
+            writeln!(
+                anstream::stderr(),
+                "{} add the \"hooks\" above to {} (this project) or {} (every project); the hook \
+                 reads the member's token from ${} and the board's address from ${} (default \
+                 http://127.0.0.1:4790/mcp). Nothing was changed.",
+                theme::paint(theme::GOOD, "✓"),
+                theme::paint(theme::INFO, ".claude/settings.json"),
+                theme::paint(theme::INFO, "~/.claude/settings.json"),
+                hook::TOKEN_VAR,
+                hook::URL_VAR,
+            )?;
+        }
+        HookAction::ClaudeCode { event } => {
+            let mut input = String::new();
+            let read = io::stdin()
+                .take(hook::max_input())
+                .read_to_string(&mut input)
+                .context("reading the hook input");
+            let result = match read {
+                Ok(_) => hook::run(*event, &input).await,
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(Some(output)) => writeln!(anstream::stdout(), "{output}")?,
+                Ok(None) => {}
+                Err(error) => {
+                    let warn = theme::WARN;
+                    writeln!(
+                        anstream::stderr(),
+                        "{warn}choreography hook:{warn:#} {error:#}; carrying on without the board"
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether a write failed because whoever reads the output has stopped.

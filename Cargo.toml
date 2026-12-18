@@ -56,11 +56,15 @@ jiff = { version = "1.1.1", features = ["serde"] }
 # Reads and writes `jiff::Timestamp` columns in SQLite.
 jiff-sqlx = { version = "1.0.0", features = ["sqlite"] }
 # The MCP server (`/mcp`), through the official SDK: the `#[tool]` macros, and Streamable HTTP as a
-# tower service that axum mounts. Default features are off to leave out chrono and the client.
+# tower service that axum mounts. The client is what the ground control hook (`hook.rs`) and the
+# tests call `/mcp` with. Default features are off to leave out chrono.
 rmcp = { version = "3.13.0", default-features = false, features = [
     "macros",
     "server",
     "transport-streamable-http-server",
+    "client",
+    "reqwest",
+    "transport-streamable-http-client-reqwest",
 ] }
 serde = { version = "1.0.230", features = ["derive"] }
 # `--json` output.
@@ -90,12 +94,6 @@ tracing-opentelemetry = { version = "0.34.0", default-features = false }
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
-# The client the tests talk to `/mcp` with, through the same SDK.
-rmcp = { version = "3.13.0", default-features = false, features = [
-    "client",
-    "reqwest",
-    "transport-streamable-http-client-reqwest",
-] }
 # `Jail` sets environment variables and files for one test, and puts them back.
 figment = { version = "0.10.19", features = ["test"] }
 # `InMemorySpanExporter`, to read the spans a test produced.
