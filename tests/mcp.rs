@@ -868,3 +868,103 @@ async fn a_read_writes_an_activity_line() {
         board.log()
     );
 }
+
+#[tokio::test]
+async fn board_shows_the_most_recent_messages_newest_first_and_how_many_use_each_tag() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "Claude Code"]);
+    let client = board.connect(&member.token).await;
+    let mut sent = Vec::new();
+    for n in 0..22 {
+        let tags = if n % 2 == 0 {
+            json!(["even", "all"])
+        } else {
+            json!(["all"])
+        };
+        let message = ok(
+            &client,
+            "send",
+            json!({"short": format!("m{n}"), "tags": tags}),
+        )
+        .await;
+        sent.push(message);
+    }
+
+    let shown = ok(&client, "board", json!({})).await;
+
+    assert_eq!(shown["tags"], json!({"all": 22, "even": 11}));
+    let recent = shown["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), 20);
+    let expected: Vec<_> = sent.iter().skip(2).rev().cloned().collect();
+    assert_eq!(recent, &expected);
+    assert_eq!(recent[0]["short"], "m21");
+    assert_eq!(
+        recent[0]["from"],
+        json!({"id": member.id, "name": "Claude Code"})
+    );
+}
+
+#[tokio::test]
+async fn a_board_with_no_messages_has_no_tags_and_nothing_recent() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    let shown = ok(&client, "board", json!({})).await;
+
+    assert_eq!(shown["tags"], json!({}));
+    assert_eq!(shown["recent"], json!([]));
+}
+
+#[tokio::test]
+async fn refused_sends_store_nothing() {
+    let board = Board::start("[limits]\nshort_chars = 5\ntags_per_message = 1\n");
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    refused(&client, "send", json!({"short": "too long for five"})).await;
+    refused(&client, "send", json!({"short": "ok", "tags": ["Bad"]})).await;
+    refused(&client, "send", json!({"short": "ok", "tags": ["a", "b"]})).await;
+    refused(
+        &client,
+        "send",
+        json!({"short": "ok", "tags": ["fine"], "full": " "}),
+    )
+    .await;
+
+    let shown = ok(&client, "board", json!({})).await;
+    assert_eq!(shown["recent"], json!([]));
+    assert_eq!(shown["tags"], json!({}));
+}
+
+#[tokio::test]
+async fn messages_sent_in_quick_succession_keep_their_order() {
+    // Sent back to back, several land in the same millisecond, so their send times tie.
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let (_, reader) = follower(&board, &["t"]).await;
+    let client = board.connect(&member.token).await;
+    let mut sent = Vec::new();
+    for n in 0..30 {
+        let message = ok(
+            &client,
+            "send",
+            json!({"short": format!("m{n}"), "tags": ["t"]}),
+        )
+        .await;
+        sent.push(message["id"].as_str().unwrap().to_owned());
+    }
+
+    let read = ok(&reader, "read", json!({})).await;
+    let shown = ok(&client, "board", json!({})).await;
+
+    assert_eq!(ids_under(&read, "t"), sent);
+    let newest: Vec<_> = shown["recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].clone())
+        .collect();
+    let expected: Vec<_> = sent.iter().rev().take(20).map(|id| json!(id)).collect();
+    assert_eq!(newest, expected);
+}

@@ -8,11 +8,6 @@
 //! Repositories run on the connection or transaction they are given and never read the clock; the
 //! caller says what time it is.
 
-#![expect(
-    dead_code,
-    reason = "the tools that use these come in the next commits; this goes with the last"
-)]
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Context, Result, bail};

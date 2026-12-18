@@ -9,6 +9,7 @@
 //! itself (the database) is a JSON-RPC internal error, and its details go to the log, not the
 //! client.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -39,6 +40,9 @@ use crate::status;
 /// `instructions.md` (a file, so no line is longer than the column limit). A test keeps the two the
 /// same.
 const INSTRUCTIONS: &str = include_str!("instructions.md").trim_ascii_end();
+
+/// How many of the latest public messages `board` shows.
+const RECENT_MESSAGES: i64 = 20;
 
 /// The most messages one `read(ids)` returns in full.
 const MOST_IDS: usize = 50;
@@ -167,6 +171,10 @@ impl Card {
 #[derive(Debug, Serialize)]
 struct BoardView {
     members: Vec<Card>,
+    /// How many messages use each tag, over every message the board holds.
+    tags: BTreeMap<String, i64>,
+    /// The latest public messages, newest first.
+    recent: Vec<Message>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -376,7 +384,8 @@ impl Board {
 
     #[tool(
         description = "See who is on the board: every member, with whether it is an authority, \
-                       when it was last seen and its status."
+                       when it was last seen and its status; the tags in use with their counts; \
+                       and the latest public messages."
     )]
     async fn board(&self, Extension(parts): Extension<Parts>) -> Result<CallToolResult, ErrorData> {
         self.run(&parts, "board", String::new(), async |_| {
@@ -390,7 +399,13 @@ impl Board {
                     Card::new(member, lines)
                 })
                 .collect();
-            Ok(BoardView { members })
+            let tags = message::tag_counts(&mut tx).await?;
+            let recent = message::recent(&mut tx, RECENT_MESSAGES).await?;
+            Ok(BoardView {
+                members,
+                tags,
+                recent,
+            })
         })
         .await
     }
