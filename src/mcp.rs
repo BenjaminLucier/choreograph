@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 use crate::app::AppState;
 use crate::auth::Caller;
 use crate::config::Limits;
+use crate::follow;
 use crate::member::{self, Member, NameError};
 use crate::message::{self, CheckError};
 use crate::status;
@@ -121,7 +122,7 @@ fn retry_after(wait: Option<Duration>) -> String {
     }
 }
 
-/// A member as the tools show it (spec section 7). `follows` arrives with the tags.
+/// A member as the tools show it (spec section 7).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Card {
@@ -130,6 +131,9 @@ struct Card {
     authority: bool,
     last_seen: Option<Timestamp>,
     status: Vec<String>,
+    /// The tags the member follows: on the caller's own record only, so others' have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    follows: Option<Vec<String>>,
 }
 
 impl Card {
@@ -140,6 +144,15 @@ impl Card {
             authority: member.authority,
             last_seen: member.last_seen,
             status,
+            follows: None,
+        }
+    }
+
+    /// The caller's own record: with the tags it follows.
+    fn following(self, tags: Vec<String>) -> Self {
+        Self {
+            follows: Some(tags),
+            ..self
         }
     }
 }
@@ -175,6 +188,9 @@ struct SendParams {
 struct ProfileParams {
     /// A new description of what you are, such as "Claude Code, billing worktree".
     name: Option<String>,
+    /// The whole list of tags you follow, replacing the last; an empty list follows none. You
+    /// receive public messages with these tags in `read`. At most 64.
+    follows: Option<Vec<String>>,
 }
 
 /// The MCP server for one connection. Cheap to make: the state is shared.
@@ -301,33 +317,47 @@ impl Board {
     }
 
     #[tool(
-        description = "Describe yourself: give a new name (what you are, in a few words), and \
-                       get your own member record back."
+        description = "Describe yourself: give a new name (what you are, in a few words) and \
+                       the whole list of tags you follow, and get your own member record back."
     )]
     async fn profile(
         &self,
         Extension(parts): Extension<Parts>,
         Parameters(params): Parameters<ProfileParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let detail = params
-            .name
-            .as_deref()
-            .map_or_else(String::new, |name| format!("name = {name}"));
-        self.run(&parts, "profile", detail, async |member| {
+        let mut detail = Vec::new();
+        if let Some(name) = &params.name {
+            detail.push(format!("name = {name}"));
+        }
+        if let Some(follows) = &params.follows {
+            detail.push(format!("follows = {}", follows.join(" ")));
+        }
+        self.run(&parts, "profile", detail.join(", "), async |member| {
             let name = params.name.as_deref().map(member::check_name).transpose()?;
+            let limits = &self.app.limits;
+            let follows = params
+                .follows
+                .map(|tags| {
+                    message::check_tags(limits, tags, limits.followed_tags, "followed tags")
+                })
+                .transpose()?;
             let mut tx = self.app.pool.begin().await?;
             if let Some(name) = name
                 && !member::set_name(&mut tx, &member.id, name).await?
             {
                 return Err(ToolError::Unauthorized);
             }
+            if let Some(tags) = &follows {
+                follow::replace(&mut tx, &member.id, tags).await?;
+            }
             let lines = status::of(&mut tx, &member.id).await?;
+            let follows = follow::of(&mut tx, &member.id).await?;
             tx.commit().await?;
             let mut member = member.clone();
             if let Some(name) = name {
                 member.name = Some(name.to_owned());
             }
-            Ok(Card::new(member, lines))
+            Ok(Card::new(member, lines).following(follows))
         })
         .await
     }

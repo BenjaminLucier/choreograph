@@ -590,3 +590,55 @@ async fn a_send_writes_an_activity_line_with_its_tags_and_short_on_one_line() {
         "{line}"
     );
 }
+
+#[tokio::test]
+async fn profile_replaces_the_followed_tags_and_only_the_callers_own_record_shows_them() {
+    let board = Board::start("[limits]\nfollowed_tags = 3\n");
+    let member = board.add_member(&[]);
+    let other = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    let none = ok(&client, "profile", json!({})).await;
+    let first = ok(
+        &client,
+        "profile",
+        json!({"follows": ["urgent", "billing", "urgent"]}),
+    )
+    .await;
+    let second = ok(&client, "profile", json!({"follows": ["ci"]})).await;
+    let untouched = ok(&client, "profile", json!({"name": "renamed"})).await;
+    let board_view = ok(&client, "board", json!({})).await;
+    let cleared = ok(&client, "profile", json!({"follows": []})).await;
+
+    assert_eq!(none["follows"], json!([]));
+    assert_eq!(first["follows"], json!(["billing", "urgent"]));
+    assert_eq!(second["follows"], json!(["ci"]));
+    assert_eq!(untouched["follows"], json!(["ci"]));
+    assert_eq!(cleared["follows"], json!([]));
+    let members = board_view["members"].as_array().unwrap();
+    assert!(
+        members.iter().all(|m| m.get("follows").is_none()),
+        "{board_view}"
+    );
+    assert!(members.iter().any(|m| m["id"] == other.id.as_str()));
+}
+
+#[tokio::test]
+async fn too_many_or_badly_shaped_follows_are_refused_and_change_nothing() {
+    let board = Board::start("[limits]\nfollowed_tags = 2\n");
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+    ok(&client, "profile", json!({"follows": ["keep"]})).await;
+
+    let many = refused(&client, "profile", json!({"follows": ["a", "b", "c"]})).await;
+    let bad = refused(&client, "profile", json!({"follows": ["Bad Tag"]})).await;
+    let with_name = refused(&client, "profile", json!({"name": "new", "follows": ["A"]})).await;
+
+    assert_eq!(
+        [&many, &bad, &with_name].map(String::as_str),
+        ["too_large", "invalid", "invalid"]
+    );
+    let shown = ok(&client, "profile", json!({})).await;
+    assert_eq!(shown["follows"], json!(["keep"]));
+    assert!(shown["name"].is_null(), "{shown}");
+}
