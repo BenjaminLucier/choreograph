@@ -364,6 +364,17 @@ async fn existing_members(conn: &mut SqliteConnection, ids: &[String]) -> Result
     .context("looking for the members")
 }
 
+/// Who has written in the thread with this root id, the root's author included.
+async fn thread_authors(conn: &mut SqliteConnection, thread_id: &str) -> Result<Vec<String>> {
+    sqlx::query_scalar!(
+        r#"select distinct "author_id" from "message" where "thread_id" = $1"#,
+        thread_id
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading who is in the thread")
+}
+
 /// A private group: its id and its members, sorted.
 struct Group {
     id: i64,
@@ -372,14 +383,16 @@ struct Group {
 
 /// Stores a message from `author` and returns it, with the mentions that named no member. Run it
 /// in a transaction that took the write lock first (`begin immediate`): it reads what the message
-/// depends on, then writes the message, its tags and mentions.
+/// depends on, then writes the message, its tags and mentions, and who it is for.
 ///
 /// - A reply takes its root's thread and private group; it must be to a message the author can
-///   see.
+///   see. It acknowledges what it answers for the author.
 /// - Otherwise a `to` makes a private group of the author and the recipients, who must all be
 ///   members.
 /// - A mention of a member who is not in the private group is refused. A mention of nobody is only
 ///   reported back.
+/// - The message is for a member (`delivery`) when the member is in its private group, is
+///   mentioned, or has written in its thread, and never for the author.
 pub(crate) async fn send(
     conn: &mut SqliteConnection,
     now: Timestamp,
@@ -439,6 +452,13 @@ pub(crate) async fn send(
         match inserted {
             Ok(seq) => {
                 save_details(conn, seq, draft, &mentioned).await?;
+                let audience = Audience {
+                    mentioned: &mentioned,
+                    group: group.as_ref(),
+                    answered: reply_to_id.as_deref(),
+                    thread_id: &thread_id,
+                };
+                make_for_you(conn, now, author, seq, &audience).await?;
                 let to = group.map(|group| {
                     group
                         .members
@@ -477,6 +497,39 @@ pub(crate) async fn send(
         }
     }
     Err(anyhow::anyhow!("couldn't find an unused message id after {ATTEMPTS} tries").into())
+}
+
+/// Who a new message is for, besides its author.
+struct Audience<'a> {
+    mentioned: &'a [String],
+    group: Option<&'a Group>,
+    /// The id of the message it replies to.
+    answered: Option<&'a str>,
+    thread_id: &'a str,
+}
+
+/// Makes message `seq` pending for the members in its private group, those it mentions and, for a
+/// reply, those who have written in its thread; and a reply acknowledges what it answers.
+async fn make_for_you(
+    conn: &mut SqliteConnection,
+    now: Timestamp,
+    author: &Member,
+    seq: i64,
+    audience: &Audience<'_>,
+) -> Result<()> {
+    let mut for_you: BTreeSet<String> = audience.mentioned.iter().cloned().collect();
+    if let Some(group) = audience.group {
+        for_you.extend(group.members.iter().cloned());
+    }
+    if audience.answered.is_some() {
+        for_you.extend(thread_authors(conn, audience.thread_id).await?);
+    }
+    for_you.remove(&author.id);
+    crate::delivery::create(conn, seq, &for_you).await?;
+    if let Some(answered) = audience.answered {
+        crate::delivery::acknowledge_reply(conn, now, &author.id, answered).await?;
+    }
+    Ok(())
 }
 
 /// The private group of `author` and the members in `to`, made when there is none yet. Every
@@ -701,6 +754,36 @@ pub(crate) async fn latest_seq(conn: &mut SqliteConnection) -> Result<i64> {
         .context("finding the newest message")
 }
 
+/// The messages for `member_id` that it has not acknowledged, oldest first: what `read` returns as
+/// `forYou`, every time, until each is acknowledged. Made when a message is sent (`delivery`), so
+/// the member is in the message's group, is mentioned or is in its thread: all of them visible
+/// to it.
+pub(crate) async fn pending(conn: &mut SqliteConnection, member_id: &str) -> Result<Vec<Message>> {
+    sqlx::query_as!(
+        Row,
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
+                  (select json_group_array(t."tag") from "message_tag" t
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  (select json_group_array(g."member_id") from "private_group_member" g
+                   where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                      as "to_json?: String"
+           from "delivery" d
+           join "message" m on m."seq" = d."message_seq"
+           left join "member" a on a."id" = m."author_id"
+           where d."member_id" = $1 and d."acknowledged_at" is null
+           order by m."seq""#,
+        member_id
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the pending messages")?
+    .into_iter()
+    .map(Row::into_message)
+    .collect()
+}
+
 /// What one page of the following list holds.
 #[derive(Debug, Default)]
 pub(crate) struct Page {
@@ -714,7 +797,8 @@ pub(crate) struct Page {
 
 /// At most `limit` of the public messages after `cursor` that carry a tag `member_id` follows and
 /// weren't written by it, oldest first, grouped by tag. A message with several followed tags is
-/// under the first of them alphabetically, so it comes once.
+/// under the first of them alphabetically, so it comes once. A message that is for the member (it
+/// mentions or replies to it) is left out: `read` returns it as `forYou`.
 pub(crate) async fn following_after(
     conn: &mut SqliteConnection,
     member_id: &str,
@@ -736,6 +820,8 @@ pub(crate) async fn following_after(
              and exists (select 1 from "message_tag" t
                          join "member_follow" f on f."tag" = t."tag"
                          where t."message_seq" = m."seq" and f."member_id" = $1)
+             and not exists (select 1 from "delivery" d
+                             where d."message_seq" = m."seq" and d."member_id" = $1)
            order by m."seq" limit $3"#,
         member_id,
         cursor,
@@ -796,10 +882,11 @@ mod tests {
 
     use super::{
         CheckError, Draft, Message, SendError, Sent, catch_up, check_draft, check_tags,
-        following_after, full, recent, send, tag_counts,
+        following_after, full, pending, recent, send, tag_counts,
     };
     use crate::clock::Clock;
     use crate::config::Limits;
+    use crate::delivery::{self, AckError};
     use crate::follow;
     use crate::member::{self, Member};
 
@@ -836,6 +923,11 @@ mod tests {
 
     fn ids(messages: &[Message]) -> Vec<&str> {
         messages.iter().map(|message| message.id.as_str()).collect()
+    }
+
+    async fn pending_ids(conn: &mut SqliteConnection, member: &Member) -> Vec<String> {
+        let messages = pending(conn, &member.id).await.unwrap();
+        messages.into_iter().map(|message| message.id).collect()
     }
 
     async fn sent(conn: &mut SqliteConnection, author: &Member, draft: &Draft) -> Sent {
@@ -1377,10 +1469,14 @@ mod tests {
         assert!(refused.to_string().contains(&c.id));
         assert_eq!(super::latest_seq(&mut conn).await.unwrap(), 1);
         assert_eq!(allowed.unknown_mentions, Vec::<String>::new());
+        // `c` was never told.
+        assert_eq!(pending_ids(&mut conn, &c).await, Vec::<String>::new());
     }
 
     #[sqlx::test]
-    async fn a_mention_of_nobody_is_reported_and_a_member_mentioned_is_stored(pool: SqlitePool) {
+    async fn a_mention_of_nobody_is_reported_and_of_a_member_makes_the_message_for_them(
+        pool: SqlitePool,
+    ) {
         let mut conn = pool.acquire().await.unwrap();
         let (a, b, c) = (
             member(&pool, "a").await,
@@ -1393,6 +1489,13 @@ mod tests {
         let result = sent(&mut conn, &a, &mentioning).await;
 
         assert_eq!(result.unknown_mentions, ["m_zzzzzz"]);
+        for who in [&b, &c] {
+            assert_eq!(
+                ids(&pending(&mut conn, &who.id).await.unwrap()),
+                [result.message.id.as_str()]
+            );
+        }
+        assert_eq!(pending_ids(&mut conn, &a).await, Vec::<String>::new());
         let found = full(&mut conn, &a.id, std::slice::from_ref(&result.message.id))
             .await
             .unwrap();
@@ -1404,7 +1507,174 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn a_removed_members_group_keeps_its_members(pool: SqlitePool) {
+    async fn a_reply_is_for_those_who_wrote_in_the_thread_and_acknowledges_what_it_answers(
+        pool: SqlitePool,
+    ) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b, c, d) = (
+            member(&pool, "a").await,
+            member(&pool, "b").await,
+            member(&pool, "c").await,
+            member(&pool, "d").await,
+        );
+        let root = sent(&mut conn, &a, &draft("root", None, &["t"]))
+            .await
+            .message;
+        let from_b = sent(&mut conn, &b, &reply(&b, &root.id, "b")).await.message;
+        let from_c = sent(&mut conn, &c, &reply(&c, &from_b.id, "c"))
+            .await
+            .message;
+
+        assert_eq!(
+            ids(&pending(&mut conn, &a.id).await.unwrap()),
+            [from_b.id.as_str(), from_c.id.as_str()]
+        );
+        assert_eq!(
+            ids(&pending(&mut conn, &b.id).await.unwrap()),
+            [from_c.id.as_str()]
+        );
+        assert_eq!(pending_ids(&mut conn, &c).await, Vec::<String>::new());
+        assert_eq!(pending_ids(&mut conn, &d).await, Vec::<String>::new());
+
+        // `a` answers `c`: that acknowledges `c`'s message for `a`, and only that one.
+        let from_a = sent(&mut conn, &a, &reply(&a, &from_c.id, "a"))
+            .await
+            .message;
+
+        assert_eq!(
+            ids(&pending(&mut conn, &a.id).await.unwrap()),
+            [from_b.id.as_str()]
+        );
+        assert_eq!(
+            ids(&pending(&mut conn, &c.id).await.unwrap()),
+            [from_a.id.as_str()]
+        );
+    }
+
+    #[sqlx::test]
+    async fn pending_messages_stay_until_acknowledged_and_acknowledging_again_replaces_the_emoji(
+        pool: SqlitePool,
+    ) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b) = (member(&pool, "a").await, member(&pool, "b").await);
+        let one = sent(&mut conn, &a, &private(&a, &[&b], "one", &[]))
+            .await
+            .message;
+        let two = sent(&mut conn, &a, &private(&a, &[&b], "two", &[]))
+            .await
+            .message;
+
+        delivery::mark_pending_seen(&mut conn, now(), &b.id)
+            .await
+            .unwrap();
+        let still = pending(&mut conn, &b.id).await.unwrap();
+        delivery::acknowledge(
+            &mut conn,
+            now(),
+            &b.id,
+            std::slice::from_ref(&one.id),
+            Some("👀"),
+        )
+        .await
+        .unwrap();
+        delivery::acknowledge(
+            &mut conn,
+            now(),
+            &b.id,
+            std::slice::from_ref(&one.id),
+            Some("✅"),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(ids(&still), [one.id.as_str(), two.id.as_str()]);
+        assert_eq!(
+            ids(&pending(&mut conn, &b.id).await.unwrap()),
+            [two.id.as_str()]
+        );
+        let emoji = sqlx::query_scalar!(
+            r#"select "emoji" from "delivery" d join "message" m on m."seq" = d."message_seq"
+               where m."id" = $1 and d."member_id" = $2"#,
+            one.id,
+            b.id
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(emoji.as_deref(), Some("✅"));
+    }
+
+    #[sqlx::test]
+    async fn acknowledging_what_isnt_for_you_or_cant_be_seen_is_refused_and_changes_nothing(
+        pool: SqlitePool,
+    ) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b, c) = (
+            member(&pool, "a").await,
+            member(&pool, "b").await,
+            member(&pool, "c").await,
+        );
+        let mine = sent(&mut conn, &a, &private(&a, &[&b], "mine", &[]))
+            .await
+            .message;
+        let open = sent(&mut conn, &a, &draft("open", None, &[])).await.message;
+
+        let hidden = delivery::acknowledge(
+            &mut conn,
+            now(),
+            &c.id,
+            std::slice::from_ref(&mine.id),
+            None,
+        )
+        .await;
+        let public = delivery::acknowledge(
+            &mut conn,
+            now(),
+            &c.id,
+            std::slice::from_ref(&open.id),
+            None,
+        )
+        .await;
+        let partly = delivery::acknowledge(
+            &mut conn,
+            now(),
+            &b.id,
+            &[mine.id.clone(), open.id.clone()],
+            None,
+        )
+        .await;
+
+        assert!(matches!(hidden, Err(AckError::NotVisible(_))));
+        assert!(matches!(public, Err(AckError::NotForYou(_))));
+        assert!(matches!(partly, Err(AckError::NotForYou(_))));
+        assert_eq!(pending(&mut conn, &b.id).await.unwrap().len(), 1);
+    }
+
+    #[sqlx::test]
+    async fn a_message_for_you_is_never_in_following_even_with_a_followed_tag(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b) = (member(&pool, "a").await, member(&pool, "b").await);
+        let follows = tags(&["t"]);
+        follow::replace(&mut conn, &b.id, &follows).await.unwrap();
+        let text = format!("@{} look", b.id);
+        let both = sent(&mut conn, &a, &draft(&text, None, &["t"]))
+            .await
+            .message;
+        let plain = sent(&mut conn, &a, &draft("plain", None, &["t"]))
+            .await
+            .message;
+
+        let page = catch_up(&mut conn, &b.id, 100).await.unwrap();
+
+        assert_eq!(page.following["t"], [plain]);
+        assert_eq!(
+            ids(&pending(&mut conn, &b.id).await.unwrap()),
+            [both.id.as_str()]
+        );
+    }
+
+    #[sqlx::test]
+    async fn a_removed_members_deliveries_go_with_it_and_the_group_keeps_its_id(pool: SqlitePool) {
         let mut conn = pool.acquire().await.unwrap();
         let (a, b) = (member(&pool, "a").await, member(&pool, "b").await);
         let root = sent(&mut conn, &a, &private(&a, &[&b], "root", &[]))
@@ -1417,5 +1687,10 @@ mod tests {
             .message;
 
         assert_eq!(later.to, Some(vec![b.id.clone()]));
+        let rows = sqlx::query_scalar!(r#"select count(*) as "n!: i64" from "delivery""#)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
     }
 }

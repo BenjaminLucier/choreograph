@@ -7,6 +7,7 @@ mod clock;
 mod config;
 mod credential;
 mod db;
+mod delivery;
 mod follow;
 mod group;
 mod mcp;

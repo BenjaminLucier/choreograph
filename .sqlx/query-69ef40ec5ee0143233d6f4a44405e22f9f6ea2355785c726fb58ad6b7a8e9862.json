@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"emoji\" from \"delivery\" d join \"message\" m on m.\"seq\" = d.\"message_seq\"\n               where m.\"id\" = $1 and d.\"member_id\" = $2",
+  "describe": {
+    "columns": [
+      {
+        "name": "emoji",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "delivery",
+            "name": "emoji"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "69ef40ec5ee0143233d6f4a44405e22f9f6ea2355785c726fb58ad6b7a8e9862"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update \"delivery\"\n           set \"acknowledged_at\" = coalesce(\"acknowledged_at\", $3),\n               \"seen_at\" = coalesce(\"seen_at\", $3),\n               \"emoji\" = $4\n           where \"member_id\" = $1\n             and \"message_seq\" in (select \"seq\" from \"message\"\n                                   where \"id\" in (select \"value\" from json_each($2)))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "7707b64967a476cf9ca76e16dc8d7f057ceb0b192fb6de59605771324423737b"
+}

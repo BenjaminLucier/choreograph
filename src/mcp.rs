@@ -31,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 use crate::app::AppState;
 use crate::auth::Caller;
 use crate::config::Limits;
+use crate::delivery::{self, AckError};
 use crate::follow;
 use crate::member::{self, Member, NameError};
 use crate::message::{self, CheckError, Following, FullMessage, Message, SendError, Sent};
@@ -139,6 +140,16 @@ impl From<SendError> for ToolError {
     }
 }
 
+impl From<AckError> for ToolError {
+    fn from(error: AckError) -> Self {
+        match error {
+            AckError::NotVisible(_) => Self::NotVisible(error.to_string()),
+            AckError::NotForYou(_) => Self::Invalid(error.to_string()),
+            AckError::Internal(error) => Self::Internal(error),
+        }
+    }
+}
+
 impl From<sqlx::Error> for ToolError {
     fn from(error: sqlx::Error) -> Self {
         Self::Internal(error.into())
@@ -223,6 +234,21 @@ struct SendParams {
     /// The id of a message you can see, to reply to it. The reply is seen by whoever sees that
     /// thread, and acknowledges the message for you.
     reply_to: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct AcknowledgeParams {
+    /// Messages for you, handled: seen, and no reply needed.
+    ids: Vec<String>,
+    /// One emoji, such as 👀 ✅ 🙅. Anything with words is a reply, not an acknowledgement.
+    emoji: Option<String>,
+}
+
+/// What `acknowledge` returns.
+#[derive(Debug, Serialize)]
+struct Acknowledged {
+    acknowledged: Vec<String>,
+    emoji: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -354,10 +380,12 @@ impl Board {
     }
 
     #[tool(
-        description = "Read what you missed: public messages with a tag you follow that arrived \
-                       since your last read, grouped by tag, each once, at most 100 at a time: \
-                       `more` says to read again. Give `ids` to get those messages in full \
-                       instead."
+        description = "Read what you missed: `forYou`, every message for you still pending \
+                       (private to you, mentioning you, or in a thread you are in), until you \
+                       acknowledge or reply; and `following`, public messages with a tag you \
+                       follow that arrived since your last read, grouped by tag, each once, at \
+                       most 100 at a time: `more` says to read again. Give `ids` to get those \
+                       messages in full instead."
     )]
     async fn read(
         &self,
@@ -373,10 +401,12 @@ impl Board {
                 // Taking the write lock first keeps another sender from landing a message between
                 // the list and the cursor.
                 let mut tx = self.app.pool.begin_with("begin immediate").await?;
+                let for_you = message::pending(&mut tx, &member.id).await?;
+                delivery::mark_pending_seen(&mut tx, self.app.clock.now(), &member.id).await?;
                 let page = message::catch_up(&mut tx, &member.id, FOLLOWING_PER_READ).await?;
                 tx.commit().await?;
                 Ok(Read::Missed {
-                    for_you: Vec::new(),
+                    for_you,
                     following: page.following,
                     more: page.more,
                 })
@@ -385,6 +415,7 @@ impl Board {
                 let ids = check_ids(ids)?;
                 let mut tx = self.app.pool.begin_with("begin immediate").await?;
                 let messages = message::full(&mut tx, &member.id, &ids).await?;
+                delivery::mark_seen(&mut tx, self.app.clock.now(), &member.id, &ids).await?;
                 tx.commit().await?;
                 let not_found: Vec<String> = ids
                     .into_iter()
@@ -401,6 +432,38 @@ impl Board {
                     not_found,
                 })
             }
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Mark messages for you as handled: seen, no reply needed. Add one emoji if \
+                       you like (👀 ✅ 🙅); words are a reply instead. A reply to a message \
+                       acknowledges it too."
+    )]
+    async fn acknowledge(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(params): Parameters<AcknowledgeParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let detail = match &params.emoji {
+            Some(emoji) => format!("{}  {emoji}", params.ids.join(" ")),
+            None => params.ids.join(" "),
+        };
+        self.run(&parts, "acknowledge", detail, async |member| {
+            let ids = check_ids(params.ids)?;
+            let emoji = params
+                .emoji
+                .as_deref()
+                .map(delivery::check_emoji)
+                .transpose()?;
+            let mut tx = self.app.pool.begin_with("begin immediate").await?;
+            delivery::acknowledge(&mut tx, self.app.clock.now(), &member.id, &ids, emoji).await?;
+            tx.commit().await?;
+            Ok(Acknowledged {
+                acknowledged: ids,
+                emoji: emoji.map(str::to_owned),
+            })
         })
         .await
     }

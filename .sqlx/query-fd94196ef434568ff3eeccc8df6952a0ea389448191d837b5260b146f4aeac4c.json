@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update \"delivery\"\n           set \"acknowledged_at\" = $3, \"seen_at\" = coalesce(\"seen_at\", $3)\n           where \"member_id\" = $1 and \"acknowledged_at\" is null\n             and \"message_seq\" = (select \"seq\" from \"message\" where \"id\" = $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "fd94196ef434568ff3eeccc8df6952a0ea389448191d837b5260b146f4aeac4c"
+}

@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "select m.\"id\", d.\"member_id\" is not null as \"for_you!: bool\"\n           from \"message\" m\n           join \"message_visible\" v on v.\"message_seq\" = m.\"seq\" and v.\"member_id\" = $1\n           left join \"delivery\" d on d.\"message_seq\" = m.\"seq\" and d.\"member_id\" = $1\n           where m.\"id\" in (select \"value\" from json_each($2))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "for_you!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "11ce30b9792dd749dfef0cc51ace43bb409e20bc670e6b8a107aa1efcb709053"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update \"delivery\" set \"seen_at\" = $2\n           where \"member_id\" = $1 and \"acknowledged_at\" is null and \"seen_at\" is null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "81cdb4e637158b2cfebaed05f0fe523e9097b1e65aee9eaa6ff116c42332e669"
+}

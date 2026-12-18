@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  null as \"to_json?: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"seq\" > $2 and m.\"author_id\" <> $1 and m.\"group_id\" is null\n             and exists (select 1 from \"message_tag\" t\n                         join \"member_follow\" f on f.\"tag\" = t.\"tag\"\n                         where t.\"message_seq\" = m.\"seq\" and f.\"member_id\" = $1)\n           order by m.\"seq\" limit $3",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  null as \"to_json?: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"seq\" > $2 and m.\"author_id\" <> $1 and m.\"group_id\" is null\n             and exists (select 1 from \"message_tag\" t\n                         join \"member_follow\" f on f.\"tag\" = t.\"tag\"\n                         where t.\"message_seq\" = m.\"seq\" and f.\"member_id\" = $1)\n             and not exists (select 1 from \"delivery\" d\n                             where d.\"message_seq\" = m.\"seq\" and d.\"member_id\" = $1)\n           order by m.\"seq\" limit $3",
   "describe": {
     "columns": [
       {
@@ -132,5 +132,5 @@
       true
     ]
   },
-  "hash": "ce072241796a759db96665f7dd9d40da1501764b1d930f3500268eef9966c72e"
+  "hash": "f37d209f41b0b77dcf3e5a9579b3dffddef087b5870c121ec1dd8b59b68e56cf"
 }
