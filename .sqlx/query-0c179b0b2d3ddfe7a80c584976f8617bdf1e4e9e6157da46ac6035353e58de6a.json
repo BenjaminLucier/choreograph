@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"id\", \"name\", \"authority\", \"created_at\", \"last_seen\"\n           from \"member\" order by \"created_at\", \"id\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "authority",
+        "ordinal": 2,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "authority"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 3,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "last_seen",
+        "ordinal": 4,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "last_seen"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "0c179b0b2d3ddfe7a80c584976f8617bdf1e4e9e6157da46ac6035353e58de6a"
+}

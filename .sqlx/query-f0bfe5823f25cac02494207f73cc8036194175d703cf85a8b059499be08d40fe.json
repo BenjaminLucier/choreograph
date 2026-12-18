@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"member\" (\"id\", \"name\", \"token_hash\", \"authority\", \"created_at\")\n               values ($1, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f0bfe5823f25cac02494207f73cc8036194175d703cf85a8b059499be08d40fe"
+}

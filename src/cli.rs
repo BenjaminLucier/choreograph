@@ -31,10 +31,7 @@ pub(crate) enum Command {
     /// Run the board.
     Serve(ServeFlags),
     /// Manage the members who may use the board.
-    Member {
-        #[command(subcommand)]
-        action: MemberAction,
-    },
+    Member(MemberArgs),
     /// Write, print or locate the config file.
     Config {
         #[command(subcommand)]
@@ -47,6 +44,16 @@ pub(crate) enum Command {
     },
 }
 
+/// The flag every command that opens the database takes, so `member` and `serve` use the same
+/// file. `global`, so it can follow the subcommand: `member add --db board.db`.
+#[derive(Debug, Default, Args, Serialize)]
+pub(crate) struct DbFlag {
+    /// The SQLite file [default: choreograph.db]
+    #[arg(long, global = true, value_name = "PATH")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) db: Option<PathBuf>,
+}
+
 /// The settings people change from run to run: the last layer of the configuration.
 #[derive(Debug, Default, Args, Serialize)]
 pub(crate) struct ServeFlags {
@@ -54,10 +61,9 @@ pub(crate) struct ServeFlags {
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) addr: Option<SocketAddr>,
-    /// The SQLite file [default: choreograph.db]
-    #[arg(long, value_name = "PATH")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) db: Option<PathBuf>,
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub(crate) db: DbFlag,
     /// How long messages are kept: `1h`, `7d`, `30d` or `forever` [default: 7d]
     #[arg(long, value_name = "DURATION")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,23 +74,43 @@ pub(crate) struct ServeFlags {
     pub(crate) log_format: Option<LogFormat>,
 }
 
+#[derive(Debug, Args)]
+pub(crate) struct MemberArgs {
+    #[command(flatten)]
+    pub(crate) db: DbFlag,
+    #[command(subcommand)]
+    pub(crate) action: MemberAction,
+}
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum MemberAction {
-    /// Add a member; prints its public id and token.
+    /// Add a member; prints its public id and token, once.
     Add {
-        /// What the member is, such as "Claude Code, billing".
+        /// What the member is, such as "Claude Code, billing" (at most 64 characters).
         #[arg(long)]
         name: Option<String>,
         /// Let the member act as an authority.
         #[arg(long)]
         authority: bool,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// List the members.
-    List,
+    List {
+        /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
     /// Remove a member.
     Remove { id: String },
-    /// Issue a new token, revoking the old one.
-    Token { id: String },
+    /// Issue a new token, revoking the old one; prints it once.
+    Token {
+        id: String,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Turn a member's authority on or off.
     Authority { id: String, state: Toggle },
 }
@@ -120,14 +146,7 @@ impl Command {
     /// What the user typed, for "isn't built yet", or `None` for a command that works.
     pub(crate) fn unbuilt(&self) -> Option<&'static str> {
         match self {
-            Self::Serve(_) | Self::Config { .. } => None,
-            Self::Member { action } => Some(match action {
-                MemberAction::Add { .. } => "member add",
-                MemberAction::List => "member list",
-                MemberAction::Remove { .. } => "member remove",
-                MemberAction::Token { .. } => "member token",
-                MemberAction::Authority { .. } => "member authority",
-            }),
+            Self::Serve(_) | Self::Config { .. } | Self::Member(_) => None,
             Self::Hook { .. } => Some("hook install"),
         }
     }

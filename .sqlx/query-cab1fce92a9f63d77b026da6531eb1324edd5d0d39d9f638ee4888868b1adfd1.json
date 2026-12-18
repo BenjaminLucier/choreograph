@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update \"member\" set \"token_hash\" = $2 where \"id\" = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "cab1fce92a9f63d77b026da6531eb1324edd5d0d39d9f638ee4888868b1adfd1"
+}

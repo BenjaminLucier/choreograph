@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"id\" from \"member\" where \"token_hash\" = $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b28477e3585a1a639d223f6eb728cfda8f9072624c4ba0b97d099c1b5790fce6"
+}

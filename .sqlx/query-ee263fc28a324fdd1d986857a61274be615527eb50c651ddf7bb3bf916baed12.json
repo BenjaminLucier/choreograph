@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "delete from \"member\" where \"id\" = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ee263fc28a324fdd1d986857a61274be615527eb50c651ddf7bb3bf916baed12"
+}
