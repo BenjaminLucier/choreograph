@@ -1505,3 +1505,187 @@ async fn a_private_messages_text_never_reaches_the_activity_log() {
         );
     }
 }
+
+/// The receipts the author sees on its own message `id`, as `[member id, state, emoji]` triples.
+async fn receipts_of(client: &Client, id: &Value) -> Vec<(String, String, Option<String>)> {
+    let read = ok(client, "read", json!({"ids": [id]})).await;
+    read["messages"][0]["receipts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no receipts in {read}"))
+        .iter()
+        .map(|r| {
+            (
+                r["member"]["id"].as_str().unwrap().to_owned(),
+                r["state"].as_str().unwrap().to_owned(),
+                r.get("emoji").map(|e| e.as_str().unwrap().to_owned()),
+            )
+        })
+        .collect()
+}
+
+fn receipt(member: &Issued, state: &str, emoji: Option<&str>) -> (String, String, Option<String>) {
+    (
+        member.id.clone(),
+        state.to_owned(),
+        emoji.map(str::to_owned),
+    )
+}
+
+#[tokio::test]
+async fn each_receipt_state_is_reached_by_its_own_action() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let by_emoji = ok(&a_client, "send", json!({"short": "one", "to": [b.id]})).await;
+    let bare = ok(&a_client, "send", json!({"short": "two", "to": [b.id]})).await;
+    let replied = ok(&a_client, "send", json!({"short": "three", "to": [b.id]})).await;
+
+    let delivered = receipts_of(&a_client, &by_emoji["id"]).await;
+    // The author reading its own messages doesn't make them seen by anyone else.
+    ok(&b_client, "read", json!({})).await;
+    let seen = receipts_of(&a_client, &by_emoji["id"]).await;
+    ok(
+        &b_client,
+        "acknowledge",
+        json!({"ids": [by_emoji["id"]], "emoji": "👀"}),
+    )
+    .await;
+    ok(&b_client, "acknowledge", json!({"ids": [bare["id"]]})).await;
+    ok(
+        &b_client,
+        "send",
+        json!({"short": "answer", "reply_to": replied["id"]}),
+    )
+    .await;
+
+    assert_eq!(delivered, [receipt(&b, "delivered", None)]);
+    assert_eq!(seen, [receipt(&b, "seen", None)]);
+    assert_eq!(
+        receipts_of(&a_client, &by_emoji["id"]).await,
+        [receipt(&b, "acknowledged", Some("👀"))]
+    );
+    assert_eq!(
+        receipts_of(&a_client, &bare["id"]).await,
+        [receipt(&b, "acknowledged", None)]
+    );
+    assert_eq!(
+        receipts_of(&a_client, &replied["id"]).await,
+        [receipt(&b, "replied", None)]
+    );
+}
+
+#[tokio::test]
+async fn a_receipt_carries_the_member_and_when_the_message_reached_its_state() {
+    let board = Board::start(NO_LIMITS);
+    let a = board.add_member(&["--name", "Author"]);
+    let a_client = board.connect(&a.token).await;
+    let b = board.add_member(&["--name", "Recipient"]);
+    let b_client = board.connect(&b.token).await;
+    let sent = ok(&a_client, "send", json!({"short": "hi", "to": [b.id]})).await;
+    ok(&b_client, "read", json!({})).await;
+
+    let read = ok(&a_client, "read", json!({"ids": [sent["id"]]})).await;
+
+    let receipt = &read["messages"][0]["receipts"][0];
+    assert_eq!(receipt["member"]["id"], b.id.as_str());
+    assert_eq!(receipt["member"]["name"], "Recipient");
+    assert_eq!(receipt["state"], "seen");
+    assert!(receipt.get("emoji").is_none());
+    assert!(receipt["at"].as_str().unwrap().ends_with('Z'), "{receipt}");
+}
+
+#[tokio::test]
+async fn only_the_author_sees_receipts_not_the_recipient_nor_a_third_member() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let (_, c_client) = follower(&board, &["x"]).await;
+    let public = ok(
+        &a_client,
+        "send",
+        json!({"short": "open", "tags": ["x"], "full": "text"}),
+    )
+    .await;
+    let mention = ok(
+        &a_client,
+        "send",
+        json!({"short": format!("look @{}", b.id), "tags": ["x"]}),
+    )
+    .await;
+    let private = ok(&a_client, "send", json!({"short": "dm", "to": [b.id]})).await;
+    ok(&b_client, "acknowledge", json!({"ids": [mention["id"]]})).await;
+    let ids = json!([public["id"], mention["id"], private["id"]]);
+
+    let own = ok(&a_client, "read", json!({"ids": ids})).await;
+    let theirs = ok(&b_client, "read", json!({"ids": ids})).await;
+    let outsider = ok(&c_client, "read", json!({"ids": ids})).await;
+    let missed = ok(&c_client, "read", json!({})).await;
+    let board_view = ok(&c_client, "board", json!({})).await;
+
+    assert!(
+        own["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["receipts"].is_array())
+    );
+    // A public message nobody follows into is for nobody, so it has no receipts to show.
+    assert_eq!(own["messages"][0]["receipts"], json!([]));
+    assert_eq!(own["messages"][1]["receipts"][0]["state"], "acknowledged");
+    assert_eq!(own["messages"][2]["receipts"][0]["state"], "seen");
+    for read in [&theirs, &outsider] {
+        for message in read["messages"].as_array().unwrap() {
+            assert!(message.get("receipts").is_none(), "{message}");
+        }
+    }
+    assert_eq!(outsider["messages"].as_array().unwrap().len(), 2);
+    for text in [missed.to_string(), board_view.to_string()] {
+        assert!(!text.contains("receipts"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn receipts_on_a_private_group_message_list_every_other_member_with_their_own_state() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let (c, c_client) = follower(&board, &[]).await;
+    let (d, _) = follower(&board, &[]).await;
+    let sent = ok(
+        &a_client,
+        "send",
+        json!({"short": "group", "to": [b.id, c.id, d.id]}),
+    )
+    .await;
+    ok(&b_client, "read", json!({})).await;
+    ok(
+        &c_client,
+        "acknowledge",
+        json!({"ids": [sent["id"]], "emoji": "✅"}),
+    )
+    .await;
+
+    let mut receipts = receipts_of(&a_client, &sent["id"]).await;
+    receipts.sort();
+    let mut expected = vec![
+        receipt(&b, "seen", None),
+        receipt(&c, "acknowledged", Some("✅")),
+        receipt(&d, "delivered", None),
+    ];
+    expected.sort();
+
+    assert_eq!(receipts, expected);
+}
+
+#[tokio::test]
+async fn following_a_tag_makes_no_receipt_for_a_public_message() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (_, b_client) = follower(&board, &["x"]).await;
+    let sent = ok(&a_client, "send", json!({"short": "open", "tags": ["x"]})).await;
+    let read = ok(&b_client, "read", json!({})).await;
+
+    assert_eq!(for_you_ids(&read), Vec::<String>::new());
+    assert_eq!(read["following"]["x"][0]["id"], sent["id"]);
+    assert_eq!(receipts_of(&a_client, &sent["id"]).await, []);
+}

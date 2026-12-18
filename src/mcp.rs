@@ -413,7 +413,8 @@ impl Board {
                        acknowledge or reply; and `following`, public messages with a tag you \
                        follow that arrived since your last read, grouped by tag, each once, at \
                        most 100 at a time: `more` says to read again. Give `ids` to get those \
-                       messages in full instead."
+                       messages in full instead, with `receipts` on your own: for each member it \
+                       was for, how far it got (delivered, seen, acknowledged, replied)."
     )]
     async fn read(
         &self,
