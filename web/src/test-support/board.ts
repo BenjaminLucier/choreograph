@@ -4,6 +4,9 @@ import type {
 	Message,
 	MessageDetail,
 	StreamEvent,
+	Thread,
+	ThreadMessage,
+	ThreadSummary,
 } from "~/api/types.gen";
 
 export const ada: MemberView = {
@@ -64,4 +67,33 @@ export function memberDetail(member: MemberView, extra: Partial<MemberDetail> = 
 		sent: [],
 		...extra,
 	};
+}
+
+/** A conversation as `/api/threads` lists it; by default one message from Ada. */
+export function summary(first: Message, extra: Partial<ThreadSummary> = {}): ThreadSummary {
+	return {
+		id: first.thread,
+		first,
+		latest: first,
+		messages: 1,
+		pending: 0,
+		participants: [first.from],
+		tags: first.tags,
+		...extra,
+	};
+}
+
+/** A message as `/api/threads/{id}` sends it, with who acknowledged it. */
+export function inThread(
+	id: string,
+	short: string,
+	minutes: number,
+	extra: Partial<ThreadMessage> = {},
+): ThreadMessage {
+	return { ...message(id, short, minutes), acknowledgements: [], ...extra };
+}
+
+export function threadOf(id: string, messages: ThreadMessage[]): Thread {
+	// Every message of a thread says which it belongs to, as the board's do.
+	return { id, messages: messages.map((message) => ({ ...message, thread: id })) };
 }

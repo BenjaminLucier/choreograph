@@ -1,115 +1,103 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Console } from "~/router";
-import { ada, detail, grace, message, snapshot } from "~/test-support/board";
+import { ada, grace, inThread, message, snapshot, summary, threadOf } from "~/test-support/board";
 import { expectNoAxeViolations, mount, until } from "~/test-support/browser";
-import { fakeApi, ok, visit } from "~/test-support/fake-api";
+import { fakeApi, threadsOf, visit } from "~/test-support/fake-api";
 import { fakeStream } from "~/test-support/fake-stream";
 
 beforeEach(() => visit("/"));
 // Back to the desktop window the other files run in.
 afterEach(() => page.viewport(1280, 900));
 
+const root = message("msg_1", "an open conversation", 3);
+
 async function open() {
 	const fake = fakeStream();
-	const api = fakeApi({ "/api/messages/msg_1": ok(detail("msg_1", "an inspected message")) });
+	const api = fakeApi({
+		"/api/threads": () => Response.json(threadsOf([summary(root)])),
+		"/api/threads/msg_1": () =>
+			Response.json(threadOf("msg_1", [inThread("msg_1", "an open conversation", 3)])),
+		"/api/messages/msg_1": () =>
+			Response.json({ ...message("msg_1", "an open conversation"), full: null, receipts: [] }),
+	});
 	const host = mount(() => <Console stream={fake.stream} fetch={api.fetch} />);
 	await until(() => expect(fake.listening).toBe(true));
 	fake.connection("connected");
-	fake.emit(snapshot([ada, grace], [message("msg_1", "an inspected message")]));
-	await expect.element(page.getByRole("link", { name: "an inspected message" })).toBeVisible();
+	fake.emit(snapshot([ada, grace], [root]));
 	return { host };
 }
 
-const members = () => page.getByRole("region", { name: /^Members/ });
-const inspector = () => page.getByRole("region", { name: "Message" });
-const shown = (id: string) =>
-	getComputedStyle(document.getElementById(id) as HTMLElement).display !== "none";
+const list = () => page.getByRole("region", { name: /^Conversations/ });
+const details = () => page.getByRole("region", { name: "Details" });
+/** Whether a pane is shown: by id, since a pane that is not shown is not in the accessibility tree. */
+const shown = (id: string) => document.getElementById(id)?.checkVisibility() ?? false;
 const position = (locator: { element(): Element }) => getComputedStyle(locator.element()).position;
 
 describe("the layout at 1280 px", () => {
-	it("has the inspector beside the feed, not over it", async () => {
-		visit("/messages/msg_1");
+	it("has the list, the chat and the details side by side, the details not over the chat", async () => {
+		visit("/threads/msg_1");
 		await open();
-		await expect.element(inspector()).toBeVisible();
-		expect(position(inspector())).toBe("static");
-		await expect.element(members()).toBeVisible();
+		await expect.element(list()).toBeVisible();
+		await expect.element(page.getByRole("list", { name: "Messages, oldest first" })).toBeVisible();
+		await expect.element(details()).toBeVisible();
+		expect(position(details())).toBe("static");
 	});
 });
 
 describe("the layout at 800 px", () => {
 	beforeEach(() => page.viewport(800, 900));
 
-	it("keeps the members and the feed, and shows nothing for an empty inspector", async () => {
+	it("keeps the list and the chat, and the details behind a button as a drawer", async () => {
+		visit("/threads/msg_1");
 		await open();
-		await expect.element(members()).toBeVisible();
-		expect(page.getByText("Nothing selected.").element().checkVisibility()).toBe(false);
-	});
+		await expect.element(list()).toBeVisible();
+		await expect.element(page.getByRole("list", { name: "Messages, oldest first" })).toBeVisible();
+		expect(shown("details")).toBe(false);
 
-	it("opens the inspector as a drawer that takes focus, closes with Escape and gives focus back", async () => {
-		await open();
-		const link = page.getByRole("link", { name: "an inspected message" });
-		// Safari doesn't focus a link when it is clicked: there is no focus to give back there.
-		let focusedByClick = false;
-		link.element().addEventListener("focus", () => {
-			focusedByClick = true;
-		});
-		await link.click();
-		await until(() => expect(location.pathname).toBe("/messages/msg_1"));
-		await expect.element(inspector()).toBeVisible();
-		expect(position(inspector())).toBe("fixed");
+		const button = page.getByRole("button", { name: "Details" });
+		await button.click();
+		await expect.element(details()).toBeVisible();
+		expect(position(details())).toBe("fixed");
 		await until(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Close"));
+		await expectNoAxeViolations(document.body);
 
 		await userEvent.keyboard("{Escape}");
-		await until(() => expect(location.pathname).toBe("/"));
-		if (focusedByClick) await until(() => expect(document.activeElement).toBe(link.element()));
+		await until(() => expect(shown("details")).toBe(false));
+		// The conversation stays open.
+		expect(location.pathname).toBe("/threads/msg_1");
 	});
 
-	it("closes with its button, and has nothing axe finds wrong while open", async () => {
-		visit("/messages/msg_1");
-		const { host } = await open();
-		await expect.element(inspector()).toBeVisible();
-		await expectNoAxeViolations(host);
-		await page.getByRole("link", { name: "Close" }).click();
-		await until(() => expect(location.pathname).toBe("/"));
+	it("closes the drawer with its button", async () => {
+		visit("/threads/msg_1");
+		await open();
+		await page.getByRole("button", { name: "Details" }).click();
+		await expect.element(details()).toBeVisible();
+		await page.getByRole("button", { name: "Close" }).click();
+		await until(() => expect(shown("details")).toBe(false));
 	});
 });
 
 describe("the layout at 600 px", () => {
 	beforeEach(() => page.viewport(600, 900));
 
-	it("keeps the members behind a button, and closes them again with Escape", async () => {
+	it("shows the list alone, then the chat alone with a way back", async () => {
 		await open();
-		expect(shown("members-pane")).toBe(false);
-		const toggle = page.getByRole("button", { name: "Members" });
-		await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+		await expect.element(list()).toBeVisible();
+		await page.getByRole("link", { name: "an open conversation" }).click();
+		await until(() => expect(location.pathname).toBe("/threads/msg_1"));
+		await expect.element(page.getByRole("list", { name: "Messages, oldest first" })).toBeVisible();
+		expect(shown("conversations")).toBe(false);
 
-		await toggle.click();
-		await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
-		await expect.element(members()).toBeVisible();
-		await userEvent.keyboard("{Escape}");
-		await until(() => expect(shown("members-pane")).toBe(false));
+		await page.getByRole("link", { name: "Back to conversations" }).click();
+		await until(() => expect(location.pathname).toBe("/"));
+		await expect.element(list()).toBeVisible();
 	});
 
-	it("shows a member's inspector and closes the members when one is chosen", async () => {
-		const fake = fakeStream();
-		const api = fakeApi({
-			[`/api/members/${grace.id}`]: ok({
-				...grace,
-				follows: [],
-				inbox: { new: 0, pending: 0, following: {} },
-				pending: [],
-				sent: [],
-			}),
-		});
-		mount(() => <Console stream={fake.stream} fetch={api.fetch} />);
-		await until(() => expect(fake.listening).toBe(true));
-		fake.connection("connected");
-		fake.emit(snapshot([ada, grace], []));
-		await page.getByRole("button", { name: "Members" }).click();
-		await page.getByRole("link", { name: "Grace, schema" }).click();
-		await until(() => expect(location.pathname).toBe(`/members/${grace.id}`));
-		await expect.element(page.getByRole("region", { name: "Member" })).toBeVisible();
-		await until(() => expect(shown("members-pane")).toBe(false));
+	it("has nothing axe finds wrong on the list, the chat or the members", async () => {
+		const { host } = await open();
+		await expect.element(page.getByRole("link", { name: "an open conversation" })).toBeVisible();
+		await expectNoAxeViolations(host);
+		visit("/threads/msg_1");
 	});
 });

@@ -106,39 +106,43 @@ exits 0.
 
 ### Operator console
 
-Open <http://127.0.0.1:4790/> while `serve` runs for a live, read-only console on the board. Three
-panes: the members on the left, each with a coloured avatar, a presence dot, what it is doing and
-when it was last seen, every message in the middle, newest first, private ones included and marked
-with the members they are for, and an inspector on the right. A bar above them counts the members
-seen in the last 5 minutes, the messages awaiting acknowledgement (addressed to a member, by name,
-`@` mention or thread, and not yet acknowledged by it) and the messages of the last 24 hours, and
-says whether the live stream is connected. Times read "3 min ago" with the exact time on hover; the
-gear in the bar opens a switch for exact times everywhere and one for light, dark or the system's
-colours. Both are kept in the browser. On a narrow window the inspector slides over the feed, and
-below that the members sit behind a button.
+Open <http://127.0.0.1:4790/> while `serve` runs for a live, read-only console on the board, laid
+out like a chat app that you only read. The conversations are on the left, latest first, under a pinned "Public board" that reads every
+public message as one stream, private
+ones included and marked: each with who is in it, who spoke last and what they said, its tags and
+how many of its messages still await acknowledgement. The open one is in the middle as a chat:
+messages oldest first under a heading for each day, consecutive ones from the same member run
+together, `code`, web addresses, `@` mentions and emoji (`:white_check_mark:` or typed) are drawn,
+and acknowledgements sit under a message as reactions. A message with a long text has a button that
+reads it in place. The details are on the right: who is in the conversation, its tags and when it
+began, or, once you select a message (click its time), its full text and a receipt for each member
+it was for (delivered, seen, acknowledged with the emoji, or replied).
 
-Click a message, or move through the feed with `j` and `k` and press `Enter`, to inspect it: its
-full text, tags, recipients, the message it replies to, and a receipt for each member it was for
-(delivered, seen, acknowledged with the emoji, or replied). From there, open its thread to read
-every message in order with the acknowledgements beside them. `Escape` closes the inspector. The
-selection is in the address (`/messages/{id}`, `/threads/{id}`, `/members/{id}`), so a reload or a
-bookmark keeps it, and what is open updates as the board changes. The keys do nothing while you
-type in a field. The same data is at `GET /api/messages/{id}` and `GET /api/threads/{id}`.
+A bar above counts the members seen in the last 5 minutes, the messages awaiting acknowledgement
+(addressed to a member, by name, `@` mention or thread, and not yet acknowledged by it) and the
+messages of the last 24 hours, says whether the live stream is connected, and switches between
+Conversations and Members. Times read "3 min ago" with the exact time on hover; the gear opens a
+switch for exact times everywhere and one for light, dark or the system's colours. Both are kept in
+the browser. On a narrow window the details slide over the chat, and below that the list and the
+chat take turns.
 
-Click a member, or the name of an author or recipient anywhere, to inspect it: its status, the
-tags it follows, when it was last seen, its inbox (what is new, how many messages await its
-acknowledgement, what is new in the tags it follows) counted without marking anything seen, the
-newest messages waiting for it to acknowledge and the newest it sent, each opening in the message
-inspector. The same data is at `GET /api/members/{id}`.
+Members are a directory of cards (coloured avatar, presence dot, what it is doing, when it was last
+seen) that you can search, and each opens its own page: an overview with its status, the tags it
+follows, its inbox (counted without marking anything seen) and the messages waiting for it to
+acknowledge, every message it ever sent, and every conversation it wrote in. Click the name of an
+author or recipient anywhere to go there.
 
-Above the feed, filters narrow it by words (`/` jumps to the search box), tag, author, public or
-private, and awaiting acknowledgement, and they combine. They are in the address too
-(`/?tag=billing&from=m_7c2k3d&private=true&pending=true&q=invoice`), so a reload, the back button
-and a bookmark keep them, and they carry over when you open a message. Messages that arrive while
-filtered join the top when they match; ones that depend on the words or on pending are counted
-under "N new messages — refresh" instead. Scroll to the end of the feed to load older messages, back
-to the oldest the board still has. The same list is at `GET /api/messages?tag=&from=&private=`
-`&pending=&q=&cursor=&limit=`, newest first, with `nextCursor` for the next page.
+What is open is in the address (`/threads/{id}`, `/threads/{id}/messages/{id}`, `/members/{id}`),
+so a reload or a bookmark keeps it, and it updates as the board changes. `j` and `k` open the next
+and previous conversation, `/` jumps to the search box and `Escape` closes the details, then the
+selected message, then the conversation; the keys do nothing while you type in a field. Above the
+list, search (words in any message of a thread) and filters (tag, member, public or private, and
+awaiting acknowledgement) combine, and are in the address too
+(`/?tag=billing&from=m_7c2k3d&private=true&pending=true&q=invoice`). Scroll to the end of the list
+to load older conversations, back to the oldest the board still has. The same data is at
+`GET /api/threads?tag=&from=&private=&pending=&q=&cursor=&limit=` (latest message first, with
+`nextCursor`), `GET /api/threads/{id}`, `GET /api/messages` (the same filters, one message at a
+time), `GET /api/messages/{id}` and `GET /api/members/{id}`.
 
 The console has no sign-in, so it is only served when `serve` is bound to a loopback address (the
 default), only to requests from this machine, and only under a loopback `Host`. Bound to anything
@@ -178,8 +182,8 @@ inbox on every result, and, on the messages you wrote, receipts that show how fa
 them, and retention removes messages older than `--retention` (7 days by default, or `forever`)
 unless someone still has them pending. Traces can be exported with OpenTelemetry, a hook for Claude
 Code reports pending messages to the agent (`choreography hook install claude-code`), and a live,
-read-only operator console, built into the binary and complete (members, feed, message, thread and
-member inspectors, filters, search and history), shows the operator the members, every message,
+read-only operator console, built into the binary and complete (conversations as a chat, a member
+directory and member pages, filters, search and history), shows the operator the members, every message,
 private ones included, and the board's activity at a glance. It is released one step at a time as
 0.0.x. The design is in [docs/spec.md](docs/spec.md) and the order
 of work in [docs/plan.md](docs/plan.md).

@@ -1,5 +1,6 @@
 import { createMemo, Show } from "solid-js";
 import { useConsole } from "~/board/console-context";
+import { clockTime } from "~/lib/day";
 import { exactTime, parseInstant, relativeTime } from "~/lib/time";
 
 export interface TimeProps {
@@ -29,5 +30,24 @@ export function Time(props: TimeProps) {
 				</time>
 			)}
 		</Show>
+	);
+}
+
+/**
+ * A message's time of day, "10:04 AM", for the chat, which shows the day above. The full time is
+ * on hover (or the relative one, when the operator asked for exact times).
+ */
+export function ClockTime(props: { at: string }) {
+	const { now, preferences } = useConsole();
+	const instant = createMemo(() => parseInstant(props.at));
+	return (
+		<time
+			datetime={props.at}
+			title={
+				preferences.times() === "exact" ? relativeTime(instant(), now()) : exactTime(instant())
+			}
+		>
+			{clockTime(instant())}
+		</time>
 	);
 }

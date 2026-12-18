@@ -21,6 +21,11 @@ export interface BoardState {
 	/** Who acknowledged which message, and with which emoji (`null` for none). */
 	readonly acknowledgements: Readonly<Record<string, Readonly<Record<string, string | null>>>>;
 	readonly overview: Overview | null;
+	/**
+	 * Counts up with every snapshot, message and acknowledgement: what a view of something the
+	 * board holds (a thread, a member) watches to know it should ask again.
+	 */
+	readonly revision: number;
 }
 
 export const emptyBoard: BoardState = {
@@ -30,6 +35,7 @@ export const emptyBoard: BoardState = {
 	complete: false,
 	acknowledgements: {},
 	overview: null,
+	revision: 0,
 };
 
 /** The state after one stream event. Pure: the previous state is never changed. */
@@ -44,6 +50,7 @@ export function apply(state: BoardState, event: StreamEvent): BoardState {
 				complete: event.messages.length < SNAPSHOT_MESSAGES,
 				acknowledgements: {},
 				overview: event.overview,
+				revision: state.revision + 1,
 			};
 		case "overview":
 			return { ...state, overview: event.overview };
@@ -63,13 +70,17 @@ export function apply(state: BoardState, event: StreamEvent): BoardState {
 				members: upsert(state.members, event.id, (known) => ({ ...known, status: event.status })),
 			};
 		case "message":
-			return { ...state, messages: withMessage(state.messages, toMessage(event)) };
+			return {
+				...state,
+				messages: withMessage(state.messages, toMessage(event)),
+				revision: state.revision + 1,
+			};
 		case "acknowledged": {
 			const acknowledgements = { ...state.acknowledgements };
 			for (const id of event.ids) {
 				acknowledgements[id] = { ...acknowledgements[id], [event.id]: event.emoji };
 			}
-			return { ...state, acknowledgements };
+			return { ...state, acknowledgements, revision: state.revision + 1 };
 		}
 	}
 }

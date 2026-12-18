@@ -1,7 +1,6 @@
 import { useLocation } from "@solidjs/router";
-import type { Message } from "~/api/types.gen";
 
-/** What narrows the feed. Every part is optional; they combine with "and". */
+/** What narrows the conversation list. Every part is optional; they combine with "and". */
 export interface Filters {
 	/** Only messages carrying this tag; "" for any. */
 	readonly tag: string;
@@ -19,7 +18,7 @@ export const noFilters: Filters = { tag: "", from: "", visibility: "all", pendin
 /** The longest search the board accepts, in characters. */
 export const MAX_QUERY_CHARS = 200;
 
-/** How many messages one request for older ones asks for. */
+/** How many items one request for older ones asks for. */
 export const PAGE_SIZE = 50;
 
 /** The filters an address's query string says; anything unreadable is left out, never an error. */
@@ -64,25 +63,6 @@ export function isFiltered(filters: Filters): boolean {
 	return toSearch(filters) !== "";
 }
 
-/**
- * Whether a message sent now belongs under the filters, from what the message says. Words and
- * pending need the board's answer (the words are searched in the index, pending changes as
- * members acknowledge), so a message is only judged on the rest, and `needsBoard` says whether
- * that is not the whole answer.
- */
-export function matchesLive(filters: Filters, message: Message): boolean {
-	if (filters.tag !== "" && !message.tags.includes(filters.tag)) return false;
-	if (filters.from !== "" && message.from.id !== filters.from) return false;
-	if (filters.visibility === "private" && message.to === null) return false;
-	if (filters.visibility === "public" && message.to !== null) return false;
-	return true;
-}
-
-/** Whether a message that passes `matchesLive` may still fail the filters: words or pending. */
-export function needsBoard(filters: Filters): boolean {
-	return filters.q !== "" || filters.pending;
-}
-
 /** `filters` with these parts changed. */
 export function withFilters(filters: Filters, change: Partial<Filters>): Filters {
 	return { ...filters, ...change };
@@ -96,7 +76,7 @@ export function useFilters() {
 
 /**
  * The query string every link inside the console carries, so selecting something keeps the
- * feed's filters: `/messages/msg_1?tag=billing`.
+ * list's filters: `/threads/msg_1?tag=billing`.
  */
 export function useFilterSearch() {
 	const filters = useFilters();

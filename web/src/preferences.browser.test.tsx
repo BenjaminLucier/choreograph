@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Console } from "~/router";
-import { ada, message, snapshot } from "~/test-support/board";
+import { ada, message, snapshot, summary } from "~/test-support/board";
 import { cleanup, mount, until } from "~/test-support/browser";
+import { fakeApi, threadsOf } from "~/test-support/fake-api";
 import { fakeStream } from "~/test-support/fake-stream";
 import themeScript from "../public/theme.js?raw";
 
@@ -17,7 +18,11 @@ afterEach(() => {
 /** The console as a fresh page load makes it: mounted anew, reading what the browser kept. */
 async function load() {
 	const fake = fakeStream();
-	mount(() => <Console stream={fake.stream} />);
+	const api = fakeApi({
+		"/api/threads": () =>
+			Response.json(threadsOf([summary(message("msg_1", "a message from three minutes ago", 3))])),
+	});
+	mount(() => <Console stream={fake.stream} fetch={api.fetch} />);
 	await until(() => expect(fake.listening).toBe(true));
 	fake.connection("connected");
 	fake.emit(snapshot([ada], [message("msg_1", "a message from three minutes ago", 3)]));

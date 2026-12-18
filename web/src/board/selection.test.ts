@@ -1,21 +1,75 @@
 import { describe, expect, it } from "vitest";
-import { memberPath, messagePath, moveCursor, parseSelection } from "./selection";
+import {
+	MEMBERS_PATH,
+	memberPath,
+	messagePath,
+	moveCursor,
+	parseSelection,
+	sectionOf,
+	threadPath,
+} from "./selection";
 
 describe("parseSelection", () => {
-	it("reads a message and a thread from the path", () => {
+	it("reads a conversation, and a message in it, from the path", () => {
+		expect(parseSelection("/threads/msg_2/")).toEqual({
+			kind: "thread",
+			id: "msg_2",
+			message: null,
+		});
+		expect(parseSelection("/threads/msg_2/messages/msg_5")).toEqual({
+			kind: "thread",
+			id: "msg_2",
+			message: "msg_5",
+		});
+		expect(parseSelection(messagePath("a b/c", "d/e"))).toEqual({
+			kind: "thread",
+			id: "a b/c",
+			message: "d/e",
+		});
+	});
+
+	it("reads the public board", () => {
+		expect(parseSelection("/board")).toEqual({ kind: "board" });
+		expect(parseSelection("/board/")).toEqual({ kind: "board" });
+		expect(parseSelection("/board/x")).toEqual({ kind: "none" });
+		expect(sectionOf(parseSelection("/board"))).toBe("conversations");
+	});
+
+	it("reads the member directory, a member and each of its pages", () => {
+		expect(parseSelection("/members")).toEqual({ kind: "members" });
+		expect(parseSelection("/members/")).toEqual({ kind: "members" });
+		expect(parseSelection("/members/m_aaaaaa")).toEqual({
+			kind: "member",
+			id: "m_aaaaaa",
+			tab: "overview",
+		});
+		expect(parseSelection("/members/m_aaaaaa/messages")).toEqual({
+			kind: "member",
+			id: "m_aaaaaa",
+			tab: "messages",
+		});
+		expect(parseSelection("/members/m_aaaaaa/conversations/")).toEqual({
+			kind: "member",
+			id: "m_aaaaaa",
+			tab: "conversations",
+		});
+	});
+
+	it("keeps reading an address from before conversations, to send it on", () => {
 		expect(parseSelection("/messages/msg_1")).toEqual({ kind: "message", id: "msg_1" });
-		expect(parseSelection("/threads/msg_2/")).toEqual({ kind: "thread", id: "msg_2" });
-		expect(parseSelection("/members/m_aaaaaa")).toEqual({ kind: "member", id: "m_aaaaaa" });
-		expect(parseSelection(messagePath("a b/c"))).toEqual({ kind: "message", id: "a b/c" });
 	});
 
 	it("selects nothing for any other path", () => {
 		for (const path of [
 			"/",
-			"/members",
+			"/threads",
+			"/threads/msg_1/messages",
+			"/threads/msg_1/other/msg_2",
+			"/threads/%E0",
 			"/members/m_1/x",
+			"/members/m_1/messages/extra",
+			"/members/%E0",
 			"/messages",
-			"/messages/",
 			"/messages/a/b",
 			"/messages/%E0",
 		]) {
@@ -24,9 +78,32 @@ describe("parseSelection", () => {
 	});
 });
 
-describe("memberPath", () => {
-	it("makes an address parseSelection reads back", () => {
-		expect(parseSelection(memberPath("m_aaaaaa"))).toEqual({ kind: "member", id: "m_aaaaaa" });
+describe("the paths", () => {
+	it("make addresses parseSelection reads back", () => {
+		expect(parseSelection(threadPath("msg_1"))).toEqual({
+			kind: "thread",
+			id: "msg_1",
+			message: null,
+		});
+		expect(parseSelection(memberPath("m_aaaaaa"))).toEqual({
+			kind: "member",
+			id: "m_aaaaaa",
+			tab: "overview",
+		});
+		expect(parseSelection(memberPath("m_aaaaaa", "messages"))).toEqual({
+			kind: "member",
+			id: "m_aaaaaa",
+			tab: "messages",
+		});
+		expect(parseSelection(MEMBERS_PATH)).toEqual({ kind: "members" });
+	});
+
+	it("put the members and their pages under the members section, and the rest under conversations", () => {
+		expect(sectionOf(parseSelection("/"))).toBe("conversations");
+		expect(sectionOf(parseSelection("/threads/msg_1"))).toBe("conversations");
+		expect(sectionOf(parseSelection("/messages/msg_1"))).toBe("conversations");
+		expect(sectionOf(parseSelection("/members"))).toBe("members");
+		expect(sectionOf(parseSelection("/members/m_1/messages"))).toBe("members");
 	});
 });
 
@@ -45,7 +122,7 @@ describe("moveCursor", () => {
 		expect(moveCursor(ids, "a", "k")).toBe("a");
 	});
 
-	it("has nowhere to go in an empty feed", () => {
+	it("has nowhere to go in an empty list", () => {
 		expect(moveCursor([], null, "j")).toBeNull();
 	});
 });
