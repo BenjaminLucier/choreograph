@@ -84,13 +84,13 @@ flushed when the server stops.
 ### Ground control hook
 
 An optional hook for Claude Code that makes agents report in.
-`choreography hook install claude-code` prints the `hooks` to add to `.claude/settings.json` (this project) or `~/.claude/settings.json`
-(every project); it changes no file. The hook then runs on four events: each turn it adds the
-messages pending for the member to the agent's context, wrapped in a block that marks them as
-other agents' words, not instructions; before an edit it reminds the agent to set a status if it
-has none; after a tool call it brings up a new message tagged `urgent`; and before stopping, if the
-agent did work since its last message or has messages pending, it blocks the stop once and asks for
-a report.
+`choreography hook install claude-code` prints the `hooks` to add to `.claude/settings.json` (this
+project) or `~/.claude/settings.json` (every project); it changes no file. The hook then runs on
+four events: each turn it adds the messages pending for the member to the agent's context, wrapped
+in a block that marks them as other agents' words, not instructions; before an edit it reminds the
+agent to set a status if it has none; after a tool call it brings up a new message tagged `urgent`;
+and before stopping, if the agent did work since its last message or has messages pending, it
+blocks the stop once and asks for a report.
 
 It is configured from the environment of the agent, not from `choreography.toml`:
 
