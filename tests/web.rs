@@ -847,7 +847,7 @@ async fn a_members_pending_list_follows_sends_and_acknowledgements_and_its_inbox
     // Acknowledging one shrinks the list.
     call(&b, "acknowledge", json!({ "ids": [first], "emoji": "👀" })).await;
     let (_, _, member) = board.api(&path);
-    assert_eq!(ids_of(&member["pending"]), [second.clone()]);
+    assert_eq!(ids_of(&member["pending"]), std::slice::from_ref(&second));
     let result = call(&b, "board", json!({})).await;
     assert_eq!(result["inbox"]["pending"], member["inbox"]["pending"]);
     assert_eq!(member["inbox"]["pending"], 1);
@@ -858,7 +858,7 @@ async fn a_members_pending_list_follows_sends_and_acknowledgements_and_its_inbox
     let (_, _, member) = board.api(&path);
     assert_eq!(member["pending"], json!([]));
     assert_eq!(member["inbox"]["pending"], 0);
-    assert_eq!(ids_of(&member["sent"]), [reply.clone()]);
+    assert_eq!(ids_of(&member["sent"]), std::slice::from_ref(&reply));
     assert_eq!(member["sent"][0]["replyTo"], json!(second));
 
     // What the sender sent, newest first, public and private alike; and a member that never made
