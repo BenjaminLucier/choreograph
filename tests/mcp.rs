@@ -262,7 +262,7 @@ async fn a_token_rotated_during_a_session_stops_working_at_the_next_call() {
 }
 
 #[tokio::test]
-async fn the_tools_are_board_profile_and_status_and_the_instructions_are_the_specs() {
+async fn the_tools_are_board_profile_send_and_status_and_the_instructions_are_the_specs() {
     let board = Board::start(NO_LIMITS);
     let member = board.add_member(&[]);
     let client = board.connect(&member.token).await;
@@ -275,7 +275,7 @@ async fn the_tools_are_board_profile_and_status_and_the_instructions_are_the_spe
         .map(|tool| tool.name.to_string())
         .collect();
     names.sort();
-    assert_eq!(names, ["board", "profile", "status"]);
+    assert_eq!(names, ["board", "profile", "send", "status"]);
 
     let info = client.peer_info().unwrap();
     assert_eq!(
@@ -457,4 +457,136 @@ async fn each_tool_call_writes_one_activity_line_and_no_token() {
             "a token reached the log: {line}"
         );
     }
+}
+
+#[tokio::test]
+async fn send_returns_the_compact_message_with_full_chars_only_when_there_is_a_full() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "Claude Code, billing"]);
+    let client = board.connect(&member.token).await;
+
+    let plain = ok(
+        &client,
+        "send",
+        json!({"short": "Fixed invoice rounding", "tags": ["done", "billing", "done"]}),
+    )
+    .await;
+    let long = ok(
+        &client,
+        "send",
+        json!({"short": "Details inside", "full": "héllo wörld ✅ 日本語"}),
+    )
+    .await;
+
+    let id = plain["id"].as_str().unwrap();
+    assert!(id.starts_with("msg_") && id.len() == 14, "{id}");
+    assert_eq!(plain["from"]["id"], member.id.as_str());
+    assert_eq!(plain["from"]["name"], "Claude Code, billing");
+    assert_eq!(plain["short"], "Fixed invoice rounding");
+    assert_eq!(plain["tags"], json!(["billing", "done"]));
+    assert_eq!(plain["to"], Value::Null);
+    assert_eq!(plain["replyTo"], Value::Null);
+    assert_eq!(plain["thread"], plain["id"]);
+    assert!(plain["sentAt"].as_str().unwrap().ends_with('Z'));
+    assert!(plain.get("fullChars").is_none(), "{plain}");
+    assert!(plain.get("full").is_none(), "{plain}");
+    // 17 characters, 33 bytes.
+    assert_eq!(long["fullChars"], 17);
+    assert!(long.get("full").is_none(), "{long}");
+    assert_ne!(plain["id"], long["id"]);
+}
+
+#[tokio::test]
+async fn send_refuses_an_over_long_short_an_oversize_full_and_bad_tags_with_the_right_code() {
+    let board = Board::start("[limits]\nshort_chars = 10\nfull_bytes = 10\ntags_per_message = 2\n");
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    let long_short = refused(&client, "send", json!({"short": "é".repeat(11)})).await;
+    let big_full = refused(
+        &client,
+        "send",
+        json!({"short": "s", "full": "é".repeat(6)}),
+    )
+    .await;
+    let bad_tag = refused(&client, "send", json!({"short": "s", "tags": ["Billing"]})).await;
+    let long_tag = refused(
+        &client,
+        "send",
+        json!({"short": "s", "tags": ["a".repeat(33)]}),
+    )
+    .await;
+    let many = refused(
+        &client,
+        "send",
+        json!({"short": "s", "tags": ["a", "b", "c"]}),
+    )
+    .await;
+    let empty = refused(&client, "send", json!({"short": " "})).await;
+
+    assert_eq!(
+        [&long_short, &big_full, &bad_tag, &long_tag, &many, &empty].map(String::as_str),
+        [
+            "too_large",
+            "too_large",
+            "invalid",
+            "too_large",
+            "too_large",
+            "invalid"
+        ]
+    );
+    ok(
+        &client,
+        "send",
+        json!({"short": "é".repeat(10), "tags": ["a", "a", "b"]}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn send_does_not_take_to_or_reply_to_yet_so_a_message_meant_to_be_private_isnt_public() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    for extra in [
+        json!({"to": ["m_abcdef"]}),
+        json!({"reply_to": "msg_0123456789"}),
+    ] {
+        let mut arguments = json!({"short": "secret"});
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let arguments = arguments.as_object().cloned().unwrap();
+        let params = CallToolRequestParams::new("send").with_arguments(arguments);
+        let result = client.call_tool(params).await;
+        let refused = result.is_err() || result.is_ok_and(|r| r.is_error == Some(true));
+        assert!(refused);
+    }
+}
+
+#[tokio::test]
+async fn a_send_writes_an_activity_line_with_its_tags_and_short_on_one_line() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "Codex, schema"]);
+    let client = board.connect(&member.token).await;
+
+    ok(
+        &client,
+        "send",
+        json!({"short": "Migration\nready 2026 forged", "tags": ["billing", "done"]}),
+    )
+    .await;
+
+    let line = board.wait_for_log("Migration");
+    assert!(
+        line.contains(&format!("{} (Codex, schema)", member.id)),
+        "{line}"
+    );
+    assert!(line.contains("send"), "{line}");
+    assert!(
+        line.contains("#billing #done  Migration ready 2026 forged"),
+        "{line}"
+    );
 }

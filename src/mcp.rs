@@ -31,6 +31,7 @@ use crate::app::AppState;
 use crate::auth::Caller;
 use crate::config::Limits;
 use crate::member::{self, Member, NameError};
+use crate::message::{self, CheckError};
 use crate::status;
 
 /// What the server tells every agent that connects: section 8 of `docs/spec.md`, word for word, in
@@ -98,6 +99,15 @@ impl From<NameError> for ToolError {
     }
 }
 
+impl From<CheckError> for ToolError {
+    fn from(error: CheckError) -> Self {
+        match error {
+            CheckError::Invalid(message) => Self::Invalid(message),
+            CheckError::TooLarge(message) => Self::TooLarge(message),
+        }
+    }
+}
+
 impl From<sqlx::Error> for ToolError {
     fn from(error: sqlx::Error) -> Self {
         Self::Internal(error.into())
@@ -145,6 +155,20 @@ struct StatusParams {
     /// Your whole status, one short line per entry: what you are doing, as precisely as you can.
     /// It replaces the last one; an empty list clears it.
     entries: Vec<String>,
+}
+
+/// A message to send. Unknown fields are refused, so a `to` or `reply_to` an agent sends before
+/// private messages and replies exist can't make its message public.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SendParams {
+    /// The message, or its one-line summary when you give `full`. At most 280 characters.
+    short: String,
+    /// The full text, fetched on purpose by whoever wants it. At most 64 KiB.
+    full: Option<String>,
+    /// Labels, such as `billing` or `done`: lowercase letters, digits and hyphens, at most 8.
+    /// Members who follow a tag receive the message.
+    tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -204,6 +228,33 @@ impl Board {
 
 #[tool_router]
 impl Board {
+    #[tool(
+        description = "Send a public message to the board, with tags. Members who follow a tag \
+                       receive it. Keep `short` to one line and put the detail in `full`."
+    )]
+    async fn send(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(params): Parameters<SendParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let tags = params.tags.unwrap_or_default();
+        let labels: Vec<String> = tags.iter().map(|tag| format!("#{tag}")).collect();
+        let detail = format!("{}  {}", labels.join(" "), params.short);
+        self.run(&parts, "send", detail, async |member| {
+            let draft = message::check_draft(
+                &self.app.limits,
+                &params.short,
+                params.full.as_deref(),
+                tags,
+            )?;
+            let mut tx = self.app.pool.begin().await?;
+            let message = message::add(&mut tx, self.app.clock.now(), member, &draft).await?;
+            tx.commit().await?;
+            Ok(message)
+        })
+        .await
+    }
+
     #[tool(
         description = "Replace your whole status: short lines saying what you are doing, as \
                        precisely as you can. An empty list clears it."
