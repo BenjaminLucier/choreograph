@@ -33,10 +33,6 @@ impl Token {
     }
 
     /// A token presented by a client, such as the text after `Bearer `.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the MCP endpoint reads bearer tokens")
-    )]
     pub(crate) fn presented(text: &str) -> Self {
         Self(text.to_owned())
     }

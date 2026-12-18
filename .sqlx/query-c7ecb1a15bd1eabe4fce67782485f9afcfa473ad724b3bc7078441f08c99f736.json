@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"text\" from \"status_entry\" where \"member_id\" = $1 order by \"position\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "text",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_entry",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c7ecb1a15bd1eabe4fce67782485f9afcfa473ad724b3bc7078441f08c99f736"
+}

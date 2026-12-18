@@ -9,7 +9,6 @@ use sqlx::SqliteConnection;
 
 /// Replaces `member_id`'s status with `entries`, in that order. An empty list clears it. Run it in
 /// a transaction: it is a delete and then inserts.
-#[cfg_attr(not(test), expect(dead_code, reason = "the status tool uses it"))]
 pub(crate) async fn replace(
     conn: &mut SqliteConnection,
     member_id: &str,
@@ -36,8 +35,18 @@ pub(crate) async fn replace(
     Ok(())
 }
 
+/// One member's status, in the order it was given.
+pub(crate) async fn of(conn: &mut SqliteConnection, member_id: &str) -> Result<Vec<String>> {
+    sqlx::query_scalar!(
+        r#"select "text" from "status_entry" where "member_id" = $1 order by "position""#,
+        member_id
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the status")
+}
+
 /// Every member's status, by member id; a member with none has no key.
-#[cfg_attr(not(test), expect(dead_code, reason = "the board tool uses it"))]
 pub(crate) async fn all(conn: &mut SqliteConnection) -> Result<HashMap<String, Vec<String>>> {
     let rows = sqlx::query!(
         r#"select "member_id", "text" from "status_entry" order by "member_id", "position""#
@@ -56,7 +65,7 @@ pub(crate) async fn all(conn: &mut SqliteConnection) -> Result<HashMap<String, V
 mod tests {
     use sqlx::SqlitePool;
 
-    use super::{all, replace};
+    use super::{all, of, replace};
     use crate::clock::Clock;
     use crate::member::{add, remove};
 
@@ -82,6 +91,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(all(&mut conn).await.unwrap()[&member.id], lines(&["z"]));
+        assert_eq!(of(&mut conn, &member.id).await.unwrap(), lines(&["z"]));
     }
 
     #[sqlx::test]

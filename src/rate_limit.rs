@@ -4,8 +4,6 @@
 //! one. The limiter reads no clock of its own: the caller passes the instant, so a test steps
 //! time by adding to an `Instant` instead of sleeping.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the tools take from it"))]
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update \"member\" set \"last_seen\" = $2 where \"id\" = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8a01942c046760d1d656bc348195c5293bfdd877b18fc4e1a37657fad7807fda"
+}
