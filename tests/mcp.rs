@@ -174,11 +174,21 @@ async fn call(client: &Client, tool: &str, arguments: Value) -> CallToolResult {
     client.call_tool(params).await.unwrap()
 }
 
-/// A call that must have worked: its structured result.
+/// A call that must have worked: its structured result, with the `inbox` every result carries
+/// taken off, so a result compares equal to the message or the lists it holds.
 async fn ok(client: &Client, tool: &str, arguments: Value) -> Value {
+    let mut result = ok_with_inbox(client, tool, arguments).await;
+    result.as_object_mut().unwrap().remove("inbox");
+    result
+}
+
+/// A call that must have worked: its whole structured result, `inbox` included.
+async fn ok_with_inbox(client: &Client, tool: &str, arguments: Value) -> Value {
     let result = call(client, tool, arguments).await;
     assert_ne!(result.is_error, Some(true), "{tool} failed: {result:?}");
-    result.structured_content.expect("a JSON result")
+    let value = result.structured_content.expect("a JSON result");
+    assert!(value["inbox"].is_object(), "{tool} has no inbox: {value}");
+    value
 }
 
 /// A call that must have been refused: its error code, after checking the body's shape.
@@ -1371,6 +1381,96 @@ async fn acknowledged_and_read_again(client: &Client, message: &Value) {
     let again = ok(client, "read", json!({})).await;
     assert_eq!(again["forYou"], json!([]));
     assert_eq!(again["following"], json!({}));
+}
+
+#[tokio::test]
+async fn the_inbox_carries_a_new_message_once_and_counts_what_is_pending() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let first = ok_with_inbox(&b_client, "board", json!({})).await;
+    assert_eq!(
+        first["inbox"],
+        json!({"new": [], "pending": 0, "following": {}})
+    );
+    let sent = ok(&a_client, "send", json!({"short": "for you", "to": [b.id]})).await;
+
+    let second = ok_with_inbox(&b_client, "status", json!({"entries": []})).await;
+    let third = ok_with_inbox(&b_client, "board", json!({})).await;
+
+    assert_eq!(
+        second["inbox"],
+        json!({
+            "new": [{"id": sent["id"], "from": sent["from"], "short": "for you"}],
+            "pending": 1,
+            "following": {}
+        })
+    );
+    assert_eq!(
+        third["inbox"],
+        json!({"new": [], "pending": 1, "following": {}})
+    );
+    // Still pending in `read`, and acknowledging brings the count down.
+    let read = ok_with_inbox(&b_client, "read", json!({})).await;
+    assert_eq!(for_you_ids(&read), [id_of(&sent)]);
+    let acknowledged = ok_with_inbox(&b_client, "acknowledge", json!({"ids": [sent["id"]]})).await;
+    assert_eq!(acknowledged["inbox"]["pending"], 0);
+}
+
+#[tokio::test]
+async fn a_message_read_before_the_inbox_is_not_carried_by_it_too() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let sent = ok(&a_client, "send", json!({"short": "hi", "to": [b.id]})).await;
+
+    let read = ok_with_inbox(&b_client, "read", json!({})).await;
+    let next = ok_with_inbox(&b_client, "board", json!({})).await;
+
+    assert_eq!(for_you_ids(&read), [id_of(&sent)]);
+    assert_eq!(read["inbox"]["new"], json!([]));
+    assert_eq!(read["inbox"]["pending"], 1);
+    assert_eq!(next["inbox"]["new"], json!([]));
+}
+
+#[tokio::test]
+async fn the_inbox_counts_new_followed_messages_per_tag_until_the_next_read() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (_, b_client) = follower(&board, &["t", "u"]).await;
+    ok(&a_client, "send", json!({"short": "1", "tags": ["t", "u"]})).await;
+    ok(&a_client, "send", json!({"short": "2", "tags": ["u"]})).await;
+    ok(&a_client, "send", json!({"short": "3", "tags": ["other"]})).await;
+
+    let before = ok_with_inbox(&b_client, "board", json!({})).await;
+    ok(&b_client, "read", json!({})).await;
+    let after = ok_with_inbox(&b_client, "board", json!({})).await;
+
+    assert_eq!(before["inbox"]["following"], json!({"t": 1, "u": 2}));
+    assert_eq!(after["inbox"]["following"], json!({}));
+}
+
+#[tokio::test]
+async fn every_tool_result_carries_an_inbox_and_a_refusal_carries_none() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let sent = ok(&a_client, "send", json!({"short": "hi", "to": [b.id]})).await;
+
+    for (tool, arguments) in [
+        ("board", json!({})),
+        ("status", json!({"entries": ["x"]})),
+        ("profile", json!({})),
+        ("send", json!({"short": "s"})),
+        ("read", json!({"ids": [sent["id"]]})),
+        ("read", json!({})),
+        ("acknowledge", json!({"ids": [sent["id"]]})),
+    ] {
+        ok_with_inbox(&b_client, tool, arguments).await;
+    }
+    let result = call(&b_client, "acknowledge", json!({"ids": ["msg_0000000000"]})).await;
+    assert_eq!(result.is_error, Some(true));
+    assert!(result.structured_content.unwrap().get("inbox").is_none());
 }
 
 #[tokio::test]

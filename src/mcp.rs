@@ -25,7 +25,7 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::AppState;
@@ -50,6 +50,9 @@ const FOLLOWING_PER_READ: i64 = 100;
 
 /// The most messages one `read(ids)` returns in full.
 const MOST_IDS: usize = 50;
+
+/// The most messages the inbox carries in one response; the rest come in the next ones.
+const INBOX_NEW: i64 = 10;
 
 /// The longest the detail of an activity line is, in characters.
 const DETAIL_CHARS: usize = 120;
@@ -303,7 +306,8 @@ impl Board {
     }
 
     /// Runs one tool call for whoever made the request: finds the member, spends one of its
-    /// tokens, runs `work`, writes the activity line, and shapes the result.
+    /// tokens, runs `work`, adds the member's inbox to what it returned, writes the activity line,
+    /// and shapes the result. A refused call has no inbox, so it carries nothing off.
     async fn run<T: Serialize>(
         &self,
         parts: &Parts,
@@ -316,10 +320,34 @@ impl Board {
             Err(error) => return finish(None, tool, &detail, Err::<T, _>(error)),
         };
         let result = match self.app.limiter.take(&member.id, Instant::now()) {
-            Ok(()) => work(&member).await,
+            Ok(()) => match work(&member).await {
+                Ok(value) => self.with_inbox(&member, value).await,
+                Err(error) => Err(error),
+            },
             Err(wait) => Err(ToolError::RateLimited(wait)),
         };
         finish(Some(&member), tool, &detail, result)
+    }
+
+    /// `value`, a JSON object, with the member's `inbox` added (spec section 5).
+    async fn with_inbox<T: Serialize>(
+        &self,
+        member: &Member,
+        value: T,
+    ) -> Result<Value, ToolError> {
+        let mut value = serde_json::to_value(value).context("writing the result")?;
+        // The write lock first: the messages the inbox carries are marked seen, so no other
+        // response of this member can carry them too.
+        let mut tx = self.app.pool.begin_with("begin immediate").await?;
+        let inbox = delivery::inbox(&mut tx, self.app.clock.now(), &member.id, INBOX_NEW).await?;
+        tx.commit().await?;
+        if let Value::Object(fields) = &mut value {
+            fields.insert(
+                "inbox".to_owned(),
+                serde_json::to_value(inbox).context("writing the inbox")?,
+            );
+        }
+        Ok(value)
     }
 
     /// The member the bearer layer let through.

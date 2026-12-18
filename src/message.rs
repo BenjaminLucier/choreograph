@@ -1674,6 +1674,60 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn the_inbox_carries_a_message_once_and_counts_what_is_pending_and_followed(
+        pool: SqlitePool,
+    ) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b) = (member(&pool, "a").await, member(&pool, "b").await);
+        follow::replace(&mut conn, &b.id, &tags(&["t", "u"]))
+            .await
+            .unwrap();
+        let direct = sent(&mut conn, &a, &private(&a, &[&b], "direct", &["t"]))
+            .await
+            .message;
+        sent(&mut conn, &a, &draft("public", None, &["t", "u"])).await;
+        sent(&mut conn, &a, &draft("other", None, &["u"])).await;
+
+        let first = delivery::inbox(&mut conn, now(), &b.id, 10).await.unwrap();
+        let second = delivery::inbox(&mut conn, now(), &b.id, 10).await.unwrap();
+
+        assert_eq!(first.new.len(), 1);
+        assert_eq!(first.new[0].id, direct.id);
+        assert_eq!(first.pending, 1);
+        assert_eq!(
+            first.following.into_iter().collect::<Vec<_>>(),
+            [("t".into(), 1), ("u".into(), 2)]
+        );
+        assert_eq!(second.new, []);
+        assert_eq!(second.pending, 1);
+    }
+
+    #[sqlx::test]
+    async fn the_inbox_carries_at_most_its_page_and_the_rest_in_the_next(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b) = (member(&pool, "a").await, member(&pool, "b").await);
+        for n in 0..5 {
+            sent(&mut conn, &a, &private(&a, &[&b], &format!("m{n}"), &[])).await;
+        }
+
+        let first = delivery::inbox(&mut conn, now(), &b.id, 3).await.unwrap();
+        let second = delivery::inbox(&mut conn, now(), &b.id, 3).await.unwrap();
+        let third = delivery::inbox(&mut conn, now(), &b.id, 3).await.unwrap();
+
+        let shorts = |inbox: &delivery::Inbox| {
+            inbox
+                .new
+                .iter()
+                .map(|m| m.short.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shorts(&first), ["m0", "m1", "m2"]);
+        assert_eq!(shorts(&second), ["m3", "m4"]);
+        assert_eq!(third.new, []);
+        assert_eq!(third.pending, 5);
+    }
+
+    #[sqlx::test]
     async fn a_removed_members_deliveries_go_with_it_and_the_group_keeps_its_id(pool: SqlitePool) {
         let mut conn = pool.acquire().await.unwrap();
         let (a, b) = (member(&pool, "a").await, member(&pool, "b").await);

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update \"delivery\" set \"seen_at\" = $3\n               where \"member_id\" = $1\n                 and \"message_seq\" in (select \"value\" from json_each($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "6ba02737363a5acd4e2b951ef9636b87e82acb43573e1d2366e09622dfab0893"
+}
