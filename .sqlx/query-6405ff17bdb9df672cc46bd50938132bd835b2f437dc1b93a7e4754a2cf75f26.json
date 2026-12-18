@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"delivery\" (\"message_seq\", \"member_id\")\n           select $1, mem.\"id\" from \"member\" mem\n           where mem.\"id\" in (select \"value\" from json_each($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6405ff17bdb9df672cc46bd50938132bd835b2f437dc1b93a7e4754a2cf75f26"
+}

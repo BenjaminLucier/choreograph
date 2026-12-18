@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"message_mention\" (\"message_seq\", \"member_id\") values ($1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c41dacf85d9258210700c09e3d5385f1f91dc1fa78f5091b491de20bee661896"
+}

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "select m.\"id\", mm.\"member_id\", a.\"name\"\n           from \"message_mention\" mm\n           join \"message\" m on m.\"seq\" = mm.\"message_seq\"\n           join \"message_visible\" v on v.\"message_seq\" = m.\"seq\" and v.\"member_id\" = $2\n           left join \"member\" a on a.\"id\" = mm.\"member_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))\n           order by mm.\"member_id\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "member_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message_mention",
+            "name": "member_id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "996bf89f4c0be4d39118c366156396d35f1ebdf6d63705530b091ead34732629"
+}

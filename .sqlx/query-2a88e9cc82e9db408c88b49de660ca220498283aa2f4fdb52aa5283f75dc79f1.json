@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "select count(*) as \"pending!: i64\" from \"delivery\"\n           where \"member_id\" = $1 and \"acknowledged_at\" is null",
+  "describe": {
+    "columns": [
+      {
+        "name": "pending!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2a88e9cc82e9db408c88b49de660ca220498283aa2f4fdb52aa5283f75dc79f1"
+}

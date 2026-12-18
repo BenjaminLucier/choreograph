@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select \"tag\", count(*) as \"count!: i64\" from \"message_tag\" group by \"tag\"",
+  "query": "select t.\"tag\", count(*) as \"count!: i64\" from \"message_tag\" t\n           join \"message_visible\" v on v.\"message_seq\" = t.\"message_seq\" and v.\"member_id\" = $1\n           group by t.\"tag\"",
   "describe": {
     "columns": [
       {
@@ -22,12 +22,12 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
       false
     ]
   },
-  "hash": "dd5ca832c3a93b5c178194aaccaedf56adfc7e32beae1f6a873ef7bb1ef20feb"
+  "hash": "7ba55bf00b82b6807658c26d2e7d1c0e9d8f0e82d4523fac2c828ab0a1a99470"
 }

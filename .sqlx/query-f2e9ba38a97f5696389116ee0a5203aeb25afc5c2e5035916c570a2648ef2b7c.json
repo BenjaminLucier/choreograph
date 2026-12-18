@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "select t.\"tag\", count(*) as \"count!: i64\"\n           from \"message_tag\" t\n           join \"member_follow\" f on f.\"tag\" = t.\"tag\" and f.\"member_id\" = $1\n           join \"message\" m on m.\"seq\" = t.\"message_seq\"\n           where t.\"message_seq\" > (select \"following_cursor\" from \"member\" where \"id\" = $1)\n             and m.\"group_id\" is null and m.\"author_id\" <> $1\n             and not exists (select 1 from \"delivery\" d\n                             where d.\"message_seq\" = m.\"seq\" and d.\"member_id\" = $1)\n           group by t.\"tag\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "tag",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message_tag",
+            "name": "tag"
+          }
+        }
+      },
+      {
+        "name": "count!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "f2e9ba38a97f5696389116ee0a5203aeb25afc5c2e5035916c570a2648ef2b7c"
+}

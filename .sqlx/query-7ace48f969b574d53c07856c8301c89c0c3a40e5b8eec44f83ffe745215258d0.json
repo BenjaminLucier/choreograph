@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"private_group\" (\"members\") values ($1) returning \"id\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "private_group",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7ace48f969b574d53c07856c8301c89c0c3a40e5b8eec44f83ffe745215258d0"
+}

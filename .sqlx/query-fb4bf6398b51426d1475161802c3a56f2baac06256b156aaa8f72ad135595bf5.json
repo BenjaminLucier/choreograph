@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                   where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                      as \"to_json?: String\"\n           from \"delivery\" d\n           join \"message\" m on m.\"seq\" = d.\"message_seq\"\n           left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where d.\"member_id\" = $1 and d.\"acknowledged_at\" is null\n           order by m.\"seq\"",
   "describe": {
     "columns": [
       {
@@ -85,6 +85,34 @@
         "ordinal": 7,
         "type_info": "Text",
         "origin": "Expression"
+      },
+      {
+        "name": "reply_to_id",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "reply_to_id"
+          }
+        }
+      },
+      {
+        "name": "thread_id",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "name": "to_json?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -98,8 +126,11 @@
       false,
       true,
       false,
+      true,
+      true,
+      false,
       true
     ]
   },
-  "hash": "e2b3c03b85f1156b7dc6ced8c310f9ed5a7ad0ddf18f259e18f9215073d465e0"
+  "hash": "fb4bf6398b51426d1475161802c3a56f2baac06256b156aaa8f72ad135595bf5"
 }

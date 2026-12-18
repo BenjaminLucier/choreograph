@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"private_group_member\" (\"group_id\", \"member_id\") values ($1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8f871f8ee5758728be45bccd079cb7349f3ba66a537c8d6c706d39dec6c1e8d0"
+}

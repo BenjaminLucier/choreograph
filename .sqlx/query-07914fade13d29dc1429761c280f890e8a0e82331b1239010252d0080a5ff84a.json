@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"id\" from \"member\" where \"id\" in (select \"value\" from json_each($1))\n           order by \"id\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "07914fade13d29dc1429761c280f890e8a0e82331b1239010252d0080a5ff84a"
+}

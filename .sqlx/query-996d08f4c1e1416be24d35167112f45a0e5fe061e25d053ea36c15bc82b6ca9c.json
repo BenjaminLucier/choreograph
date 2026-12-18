@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select \"id\", \"full\" as \"full!\" from \"message\"\n           where \"full\" is not null and \"id\" in (select \"value\" from json_each($1))",
+  "query": "select m.\"id\", m.\"full\" as \"full!\" from \"message\" m\n           join \"message_visible\" v on v.\"message_seq\" = m.\"seq\" and v.\"member_id\" = $2\n           where m.\"full\" is not null and m.\"id\" in (select \"value\" from json_each($1))",
   "describe": {
     "columns": [
       {
@@ -27,12 +27,12 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
       true
     ]
   },
-  "hash": "97a50d2522516ab5da0d39f5c11a6f638e4712b304434087ea7663890609b3c0"
+  "hash": "996d08f4c1e1416be24d35167112f45a0e5fe061e25d053ea36c15bc82b6ca9c"
 }

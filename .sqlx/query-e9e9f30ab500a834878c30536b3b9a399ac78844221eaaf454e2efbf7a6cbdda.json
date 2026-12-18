@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"id\" from \"private_group\" where \"members\" = $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "private_group",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e9e9f30ab500a834878c30536b3b9a399ac78844221eaaf454e2efbf7a6cbdda"
+}

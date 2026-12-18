@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select distinct \"author_id\" from \"message\" where \"thread_id\" = $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "author_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "author_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b41e73f4570016369c79df595c82cb2a4811d9b45df521712ee30f51ec8d796c"
+}

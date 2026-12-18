@@ -79,6 +79,7 @@ tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "s
 tokio-util = { version = "0.7.20", default-features = false }
 tracing = { version = "0.1.45", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["ansi", "env-filter", "fmt", "json"] }
+emojis = "0.9.1"
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
