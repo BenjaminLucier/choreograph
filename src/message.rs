@@ -652,10 +652,11 @@ pub(crate) async fn recent(conn: &mut SqliteConnection, limit: i64) -> Result<Ve
     .collect()
 }
 
-/// The messages `member_id` can see that match `search`, newest first, at most `search.limit`.
+/// The messages `member_id` can see that match `search`, best match first (FTS5's `rank`, which
+/// is bm25), at most `search.limit`.
 /// Visibility is the `message_visible` join, the same as everywhere a member is shown messages:
-/// the index holds every message's words, and only this join decides whose they are to read. The
-/// order is by `seq`, not by relevance or send time.
+/// the index holds every message's words, and only this join decides whose they are to read.
+/// Equally good matches come newest first, by `seq`, never by send time.
 pub(crate) async fn search(
     conn: &mut SqliteConnection,
     member_id: &str,
@@ -685,7 +686,7 @@ pub(crate) async fn search(
                                                  and t."tag" = j."value"))
              and ($4 is null or m."author_id" = $4)
              and ($5 is null or unixepoch(m."sent_at", 'subsec') >= unixepoch($5, 'subsec'))
-           order by m."seq" desc limit $6"#,
+           order by s."rank", m."seq" desc limit $6"#,
         member_id,
         search.expression,
         tags_json,
@@ -1858,7 +1859,7 @@ mod tests {
         assert_eq!(rows, 0);
     }
 
-    /// The ids of what `member` finds searching for `query`, newest first.
+    /// The ids of what `member` finds searching for `query`, best match first.
     async fn found(conn: &mut SqliteConnection, member: &Member, query: &str) -> Vec<String> {
         let search =
             crate::search::check(&Limits::default(), query, None, None, None, None).unwrap();
@@ -1894,7 +1895,7 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn a_search_returns_the_newest_match_first(pool: SqlitePool) {
+    async fn equally_good_matches_come_newest_first(pool: SqlitePool) {
         let mut conn = pool.acquire().await.unwrap();
         let a = member(&pool, "a").await;
         let mut ids = Vec::new();
@@ -1904,6 +1905,29 @@ mod tests {
         }
         ids.reverse();
         assert_eq!(found(&mut conn, &a, "note").await, ids);
+    }
+
+    #[sqlx::test]
+    async fn a_better_match_ranks_above_a_newer_weaker_one_and_above_an_older_one(
+        pool: SqlitePool,
+    ) {
+        let mut conn = pool.acquire().await.unwrap();
+        let a = member(&pool, "a").await;
+        let weak_old = sent(&mut conn, &a, &draft("deploy went fine today", None, &[])).await;
+        let strong = sent(&mut conn, &a, &draft("deploy deploy deploy", None, &[])).await;
+        let weak_new = sent(
+            &mut conn,
+            &a,
+            &draft("the deploy of the week went fine", None, &[]),
+        )
+        .await;
+
+        let ids = found(&mut conn, &a, "deploy").await;
+
+        assert_eq!(
+            ids,
+            [&strong, &weak_old, &weak_new].map(|sent| sent.message.id.clone())
+        );
     }
 
     #[sqlx::test]
@@ -1986,8 +2010,13 @@ mod tests {
             vec![open.id.clone()]
         );
         let group = [open.id.clone(), answer.id.clone(), secret.id.clone()];
-        assert_eq!(found(&mut conn, &a, "swordfish").await, group);
-        assert_eq!(found(&mut conn, &b, "swordfish").await, group);
+        for member in [&a, &b] {
+            let mut ids = found(&mut conn, member, "swordfish").await;
+            ids.sort();
+            let mut expected = group.clone();
+            expected.sort();
+            assert_eq!(ids, expected);
+        }
     }
 
     #[sqlx::test]

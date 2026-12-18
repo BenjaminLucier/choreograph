@@ -1782,13 +1782,17 @@ async fn search_never_shows_a_private_message_to_an_outsider_but_does_to_its_gro
     assert_eq!(outsider["messages"], json!([open]));
     for client in [&a_client, &b_client] {
         let found = ok(client, "search", json!({"query": "swordfish"})).await;
-        let ids: Vec<_> = found["messages"]
+        let mut ids: Vec<_> = found["messages"]
             .as_array()
             .unwrap()
             .iter()
             .map(id_of)
             .collect();
-        assert_eq!(ids, [id_of(&open), id_of(&answer), id_of(&secret)]);
+        // All three match; which comes first is for relevance to say.
+        ids.sort();
+        let mut expected = [id_of(&open), id_of(&answer), id_of(&secret)];
+        expected.sort();
+        assert_eq!(ids, expected);
     }
     let by_author = ok(
         &c_client,

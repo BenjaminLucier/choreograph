@@ -309,7 +309,7 @@ struct SearchParams {
 /// What `search` returns.
 #[derive(Debug, Serialize)]
 struct Found {
-    /// The messages you can see that match, newest first, compact.
+    /// The messages you can see that match, best match first, compact.
     messages: Vec<Message>,
 }
 
@@ -623,8 +623,8 @@ impl Board {
                        after stemming (\"fix\" finds \"fixed\"). There are no operators; \
                        punctuation is plain text. Narrow with `tags` (all of them), `from` \
                        (a member's public id) and `since` (an RFC 3339 instant). Returns up to \
-                       `limit` messages (20, at most 100), newest first, compact; fetch one \
-                       in full with `read`."
+                       `limit` messages (20, at most 100), best match first and newest first among \
+                       equals, compact; fetch one in full with `read`."
     )]
     async fn search(
         &self,
