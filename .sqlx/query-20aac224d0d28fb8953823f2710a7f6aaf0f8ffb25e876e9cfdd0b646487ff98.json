@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "delete from \"private_group\"\n           where not exists (select 1 from \"message\" m where m.\"group_id\" = \"private_group\".\"id\")",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "20aac224d0d28fb8953823f2710a7f6aaf0f8ffb25e876e9cfdd0b646487ff98"
+}
