@@ -1,4 +1,4 @@
-//! `choreograph serve`: the HTTP server.
+//! `choreography serve`: the HTTP server.
 
 use std::sync::Arc;
 

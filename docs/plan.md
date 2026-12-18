@@ -1,6 +1,6 @@
 # Build plan
 
-How choreograph goes from the `0.0.1` workflow library to the board in [the spec](spec.md). Each
+How choreography goes from the `0.0.1` workflow library to the board in [the spec](spec.md). Each
 step is one branch of small commits, one per finished piece, landed as one pull request with a
 Conventional Commit title, squash-merged into `main`.
 
@@ -24,9 +24,9 @@ Releases build up to 0.1.0 one step at a time:
   tools' error codes), clap derive, tracing, native async traits, jiff for time, `theme.rs` roles
   for terminal output.
 - **A command with no library** (`rust/references/layout.md`, exemplars `~/Code/anzan` and
-  `~/Code/gauntlet`): choreograph is a server you run, not a library. One binary crate, no `cli`
-  feature, nothing public but `main`. Installed with `cargo install --locked choreograph`,
-  `cargo binstall choreograph` or Homebrew.
+  `~/Code/gauntlet`): choreography is a server you run, not a library. One binary crate, no `cli`
+  feature, nothing public but `main`. Installed with `cargo install --locked choreography`,
+  `cargo binstall choreography` or Homebrew.
 - **logos:open-source**, profile `rust-bin`: release-plz from a release PR, published by OIDC,
   binaries built into a draft GitHub release, attested, then the Homebrew tap updated. No semver
   checks, docs.rs job or library lints (`missing_docs`, `unreachable_pub`), as for a binary.
@@ -73,17 +73,17 @@ release: there is nothing to publish yet.
 - justfile: the `example` recipe and the `+1.85` MSRV line go; the MSRV check comes back with the
   real `rust-version` in step 2.
 - The spec's roadmap table points to this plan instead of carrying version numbers.
-- In `~/Code/logos`, `open-source/repos.yml` moves `choreograph` from `rust-lib` to `rust-bin`.
+- In `~/Code/logos`, `open-source/repos.yml` moves `choreography` from `rust-lib` to `rust-bin`.
   That is a separate commit in the logos repo.
 
 ## Step 2: the skeleton
 
-`feat: the choreograph command and its configuration`
+`feat: the choreography command and its configuration`
 
 - Configuration with figment, the logos standard (logos:rust `references/crates.md`):
   - One `serde` `Config` with `deny_unknown_fields` and the spec's defaults, merged from
-    `Serialized` defaults, `Toml::file` (`choreograph.toml` or `--config`),
-    `Env::prefixed("CHOREOGRAPH_").split("__")`, and the flags given to `serve`.
+    `Serialized` defaults, `Toml::file` (`choreography.toml` or `--config`),
+    `Env::prefixed("CHOREOGRAPHY_").split("__")`, and the flags given to `serve`.
   - Built once in `main` and passed down. Nothing else reads the file or the environment. No
     `.env`.
   - `config init` writes the commented template, `config show` prints the merged settings,
@@ -95,7 +95,7 @@ release: there is nothing to publish yet.
 - `rust-version` set from the dependencies (rmcp needed 1.88 in intellect), and the MSRV job and
   justfile line restored.
 - Tests: a flag beats an env var, an env var beats the file, the file beats the default; a
-  nested env var (`CHOREOGRAPH_LIMITS__SHORT_CHARS`) lands on its key; an unknown key is refused
+  nested env var (`CHOREOGRAPHY_LIMITS__SHORT_CHARS`) lands on its key; an unknown key is refused
   with its source named; `config init` writes a file that `config show` reads back as the defaults;
   and a test in `tests/` that starts the binary and gets an answer from its health route.
 - The release pipeline, since this is the first release: `release.yml` gains the binary jobs from
@@ -103,7 +103,7 @@ release: there is nothing to publish yet.
   Homebrew tap), `Cargo.toml` gains `[package.metadata.binstall]`, and the README gains the
   crates.io, release and MSRV badges and its install lines.
 
-**Release 0.0.2**, then yank 0.0.1: `cargo yank --version 0.0.1 choreograph`.
+**Release 0.0.2**, then yank 0.0.1: `cargo yank --version 0.0.1 choreography`.
 
 ## Step 3: members in SQLite
 
@@ -202,8 +202,8 @@ release: there is nothing to publish yet.
 
 `feat: the ground control hook for Claude Code`
 
-- `choreograph hook install claude-code` prints the settings to add, changing no file.
-- `choreograph hook claude-code <event>` is the hook itself: it reads the board with the member's
+- `choreography hook install claude-code` prints the settings to add, changing no file.
+- `choreography hook claude-code <event>` is the hook itself: it reads the board with the member's
   token from the environment and returns what Claude Code expects for each event in the spec's
   table, with messages wrapped in a delimiter that marks them as other agents' words.
 - Tests feed recorded hook inputs to the command and check its output.

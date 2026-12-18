@@ -164,7 +164,7 @@ jobs:
       - uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
         id: upload
         with:
-          bin: choreograph
+          bin: choreography
           target: ${{ matrix.target }}
           # The workflow runs on a push to main, so name the release's tag.
           ref: refs/tags/${{ needs.release.outputs.tag }}
@@ -215,8 +215,8 @@ jobs:
         run: |
           mkdir checksums
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.sha256' --dir checksums
-          .github/scripts/homebrew-formula.sh "$VERSION" checksums > choreograph.rb
-          cat choreograph.rb
+          .github/scripts/homebrew-formula.sh "$VERSION" checksums > choreography.rb
+          cat choreography.rb
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: BenjaminLucier/homebrew-tap
@@ -229,15 +229,15 @@ jobs:
         working-directory: tap
         run: |
           mkdir -p Formula
-          mv ../choreograph.rb Formula/choreograph.rb
+          mv ../choreography.rb Formula/choreography.rb
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/choreograph.rb
+          git add Formula/choreography.rb
           if git diff --cached --quiet; then
             echo "Formula already up to date"
             exit 0
           fi
-          git commit -m "choreograph $VERSION"
+          git commit -m "choreography $VERSION"
           git push
 
   # Install the published release the way users do, and run it.
@@ -259,6 +259,6 @@ jobs:
           VERSION: ${{ needs.release.outputs.version }}
         run: |
           eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv 2>/dev/null || brew shellenv)"
-          brew install BenjaminLucier/tap/choreograph
-          choreograph --version | grep -F "$VERSION"
-          choreograph config path
+          brew install BenjaminLucier/tap/choreography
+          choreography --version | grep -F "$VERSION"
+          choreography config path

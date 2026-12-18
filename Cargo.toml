@@ -1,6 +1,6 @@
 [package]
-name = "choreograph"
-version = "0.0.3"
+name = "choreography"
+version = "0.0.4"
 edition = "2024"
 # Oldest Rust the crate builds with, checked by CI: the highest `rust-version` among the
 # dependencies (sqlx and jiff-sqlx say 1.94).
@@ -11,7 +11,7 @@ readme = "README.md"
 license = "MIT OR Apache-2.0"
 keywords = ["mcp", "agents", "multi-agent", "coordination", "llm"]
 categories = ["command-line-utilities", "web-programming::http-server"]
-repository = "https://github.com/BenjaminLucier/choreograph"
+repository = "https://github.com/BenjaminLucier/choreography"
 # Only what the crate needs ships; CI, docs and contribution files stay in the repository. The
 # migrations are embedded at build time, and `.sqlx` and `sqlx.toml` are what the query macros read
 # when the build has no database.
@@ -26,7 +26,7 @@ include = [
     "/README.md",
 ]
 
-# `cargo binstall choreograph` downloads the binaries the release workflow attaches to each GitHub
+# `cargo binstall choreography` downloads the binaries the release workflow attaches to each GitHub
 # Release instead of compiling.
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"

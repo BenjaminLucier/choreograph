@@ -10,7 +10,7 @@ use sqlx::{ConnectOptions, SqliteConnection};
 
 mod common;
 
-use common::choreograph;
+use common::choreography;
 
 /// What `member add` or `member token` printed: the id and the token.
 struct Issued {
@@ -18,9 +18,9 @@ struct Issued {
     token: String,
 }
 
-/// Runs `choreograph args...` in `dir` and returns its stdout, failing the test if it fails.
+/// Runs `choreography args...` in `dir` and returns its stdout, failing the test if it fails.
 fn stdout(dir: &Path, args: &[&str]) -> String {
-    let output = choreograph(dir).args(args).output().unwrap();
+    let output = choreography(dir).args(args).output().unwrap();
     assert!(
         output.status.success(),
         "{args:?} failed: {}",
@@ -41,7 +41,7 @@ fn add(dir: &Path, args: &[&str]) -> Issued {
 /// The hashes the database holds, by member id, read through a read-only connection.
 async fn stored_hashes(dir: &Path) -> Vec<(String, Vec<u8>)> {
     let mut conn: SqliteConnection = SqliteConnectOptions::new()
-        .filename(dir.join("choreograph.db"))
+        .filename(dir.join("choreography.db"))
         .read_only(true)
         .connect()
         .await
@@ -62,7 +62,7 @@ fn sha256(text: &str) -> Vec<u8> {
 #[test]
 fn member_add_prints_an_id_and_a_token_and_says_the_token_is_shown_once() {
     let dir = tempfile::tempdir().unwrap();
-    let output = choreograph(dir.path())
+    let output = choreography(dir.path())
         .args(["member", "add", "--name", "Claude Code, billing"])
         .output()
         .unwrap();
@@ -95,7 +95,7 @@ async fn the_token_is_never_shown_again_and_the_database_holds_only_its_hash() {
         stored_hashes(dir.path()).await,
         vec![(issued.id, sha256(&issued.token))]
     );
-    for file in ["choreograph.db", "choreograph.db-wal"] {
+    for file in ["choreography.db", "choreography.db-wal"] {
         let bytes = std::fs::read(dir.path().join(file)).unwrap_or_default();
         let needle = issued.token.as_bytes();
         assert!(
@@ -123,7 +123,7 @@ async fn a_new_token_replaces_the_old_one_and_only_the_new_one_matches() {
 fn removing_an_unknown_member_exits_1_and_names_it() {
     let dir = tempfile::tempdir().unwrap();
     add(dir.path(), &[]);
-    choreograph(dir.path())
+    choreography(dir.path())
         .args(["member", "remove", "m_zzzzzz"])
         .assert()
         .failure()
@@ -153,7 +153,7 @@ fn a_token_or_authority_change_for_an_unknown_member_exits_1() {
         ["token", "m_zzzzzz", "--json"],
         ["authority", "m_zzzzzz", "on"],
     ] {
-        choreograph(dir.path())
+        choreography(dir.path())
             .arg("member")
             .args(args)
             .assert()
@@ -197,7 +197,7 @@ fn a_name_over_64_characters_is_refused_and_no_member_is_added() {
     let refused = "é".repeat(65);
     add(dir.path(), &["--name", &kept]);
 
-    choreograph(dir.path())
+    choreography(dir.path())
         .args(["member", "add", "--name", &refused])
         .assert()
         .failure()
@@ -215,7 +215,7 @@ fn the_db_flag_picks_the_file_the_members_live_in() {
     let issued = add(dir.path(), &["--db", "other.db"]);
 
     assert!(dir.path().join("other.db").exists());
-    assert!(!dir.path().join("choreograph.db").exists());
+    assert!(!dir.path().join("choreography.db").exists());
     let list = stdout(dir.path(), &["member", "list", "--db", "other.db"]);
     assert!(list.contains(&issued.id));
     assert!(!stdout(dir.path(), &["member", "list"]).contains(&issued.id));
@@ -224,7 +224,7 @@ fn the_db_flag_picks_the_file_the_members_live_in() {
 #[test]
 fn the_db_setting_in_the_config_file_is_what_member_commands_use() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("choreograph.toml"), "db = \"board.db\"\n").unwrap();
+    std::fs::write(dir.path().join("choreography.toml"), "db = \"board.db\"\n").unwrap();
 
     add(dir.path(), &[]);
 

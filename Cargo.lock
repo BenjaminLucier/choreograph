@@ -332,8 +332,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "choreograph"
-version = "0.0.3"
+name = "choreography"
+version = "0.0.4"
 dependencies = [
  "anstream",
  "anstyle",

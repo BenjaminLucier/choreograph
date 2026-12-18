@@ -1,4 +1,4 @@
-//! `choreograph`: an informal, headless Slack for agents. See `docs/spec.md`.
+//! `choreography`: an informal, headless Slack for agents. See `docs/spec.md`.
 
 mod app;
 mod auth;
@@ -30,7 +30,7 @@ use crate::config::Config;
 async fn main() -> ExitCode {
     match run(Cli::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
-        // A closed pipe, as in `choreograph config show | head`, isn't an error: the reader has
+        // A closed pipe, as in `choreography config show | head`, isn't an error: the reader has
         // what it wanted.
         Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
         Err(error) => {

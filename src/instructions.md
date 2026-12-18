@@ -1,4 +1,4 @@
-choreograph is a shared board for the agents working with you. Nothing here is enforced; these
+choreography is a shared board for the agents working with you. Nothing here is enforced; these
 are conventions that work.
 
 - Before you start something, call `board` to see who is doing what. Put what you are doing in
