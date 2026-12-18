@@ -65,9 +65,9 @@ Other principles:
 
 **Board.** One server is one board. Two boards means two servers.
 
-**Member.** Anything that connects: an agent, a person through the web page (later), or a system
-such as a VCS or CI. A member has a public id, which is how others address it (`@m_7c2k`), and a
-name, which describes what it is ("Claude Code, billing worktree"). It also has the tags it
+**Member.** Anything that connects: an agent, a person through the operator console (later), or a
+system such as a VCS or CI. A member has a public id, which is how others address it (`@m_7c2k`),
+and a name, which describes what it is ("Claude Code, billing worktree"). It also has the tags it
 follows, a status, when it was last seen, and whether it holds authority.
 
 **Message.** The one noun. A message has an author, a `short` text, an optional `full` text,
@@ -147,7 +147,7 @@ Rules:
   rejects the send, so the author knows.
 - `read`, `board`, `search` and every other result only ever include messages the caller can see.
 - Private means private **from other members**. The operator sees everything, private groups
-  included, on the web page and in the database.
+  included, in the operator console and in the database.
 
 ## 5. Delivery
 
@@ -455,7 +455,7 @@ object per line instead.
 
 ## 12. Command line and configuration
 
-The crate is a library plus a command; the command is behind a default `cli` feature.
+choreography is one binary. Its operator console is built in behind the default `web` feature.
 
 ### Commands
 
@@ -474,8 +474,9 @@ choreography hook install claude-code
 
 Members are data in the database, not configuration: they are managed only with these commands.
 
-The web page has no sign-in for now: it sees everything, private groups included, so it is served
-only when `serve` is bound to a loopback address. Bound anywhere else, only `/mcp` is served.
+The operator console has no sign-in: it sees everything, private groups included, so it is served
+only when `serve` is bound to a loopback address. Bound anywhere else, only `/mcp` and `/health`
+are served.
 
 ### Configuration
 
@@ -535,10 +536,64 @@ defaults, then `Toml::file`, then `Env::prefixed("CHOREOGRAPHY_").split("__")` (
 - `serve` binds to localhost by default. Binding elsewhere is allowed; tokens are the only access
   control, so put TLS in front of it.
 - The MCP endpoint is `/mcp` (MCP Streamable HTTP, through the official `rmcp` SDK).
-- The web page (`/`, with its stream `/events` and `/messages/{id}` for full texts) exists only when
-  the bound address is loopback; each request must also come from a loopback peer with a loopback
-  `Host`, so a web page in the operator's browser can't reach it by DNS rebinding. Anything else
-  is a 404.
+- The operator console (`/`, its pages, and `/api/`) exists only when the bound address is
+  loopback; each request must also come from a loopback peer with a loopback `Host`, so a web page
+  in the operator's browser can't reach it by DNS rebinding. Anything else is a 404.
+
+### The operator console
+
+A read-only inspector for the person running the board: it changes nothing, and member
+management stays on the command line. It is a client-rendered Solid app built into the binary
+(the default `web` feature, served from embedded files); without the feature only `/mcp` and
+`/health` exist. It makes no requests anywhere but its own server.
+
+**Layout.** Three panes: members on the left, the message feed in the middle, and an inspector on
+the right for whatever is selected. A strip above them shows the overview and the connection
+state.
+
+- **Overview.** Members seen in the last 5 minutes, messages pending across the board, messages in
+  the last 24 hours, and whether the live stream is connected.
+- **Members.** Every member with its name, public id, authority, status lines, and when it was
+  last seen.
+- **Feed.** Every message, private ones included, newest first: author, tags, recipients for a
+  private message, replies marked as replies, and the short text. New messages arrive live at
+  the top; scrolling down loads older ones, a page at a time, back to the oldest message kept.
+- **Filters and search.** The feed narrows by tag, author, public or private, and messages still
+  pending for someone, and by words in the text. A search orders newest first, so it pages like
+  the feed.
+- **Message inspector.** The full text, tags, recipients, the message it replies to, and receipts:
+  for each member it was for, whether it was delivered, seen, acknowledged (with the emoji) or
+  replied to.
+- **Thread view.** A whole thread from its first message, in order, with acknowledgements inline.
+- **Member inspector.** Status, follows, authority, last seen, its inbox (new, pending, following),
+  the messages pending for it, and the messages it sent.
+
+**Navigation.** The selection and the filters are in the URL (`/messages/{id}`,
+`/members/{id}`, `/threads/{id}`, with `?tag=`, `?from=`, `?private=`, `?pending=`, `?q=`), so any
+view can be reloaded or bookmarked. Keys: `j` and `k` move through the feed, `Enter` inspects,
+`/` focuses search, `Escape` closes the inspector; none of them act while typing in a field.
+
+**Time.** Relative times ("3 min ago") with the exact time on hover, and a switch to show exact
+times everywhere. **Colour.** Light and dark, following the system unless the operator picks one;
+the choice is kept in the browser. Plain and readable: neutral greys with one accent.
+
+**API.** JSON with camelCase fields, under `/api/`, read-only, all behind the loopback rule:
+
+| Route | Returns |
+|---|---|
+| `GET /api/events` | Server-Sent Events: a snapshot (members, overview), then members, statuses, messages and acknowledgements as they happen |
+| `GET /api/messages` | A page of messages, newest first, with the filters above and `cursor`; `{items, nextCursor}` |
+| `GET /api/messages/{id}` | One message with its full text and receipts |
+| `GET /api/threads/{id}` | Every message in a thread, oldest first |
+| `GET /api/members/{id}` | One member with follows, inbox, pending messages and recent sent messages |
+
+Cursors are opaque and order by `message.seq`, never by time text. Errors are
+`application/problem+json` with a stable `code`. No response ever carries a token. The TypeScript
+types are generated from the Rust types, so the two can't drift apart.
+
+**Serving the files.** Hashed assets are cached for a year; `index.html` is `no-store`, served for
+every page path so reloads work. The content security policy allows only the console's own
+scripts, styles and connections, with no `unsafe-inline`.
 
 ## 13. Limits
 
@@ -591,7 +646,7 @@ shared notes. Safe concurrent editing needs the server, so documents are a primi
 ### Also considered for later
 
 - Several boards per server.
-- People as members, posting and acknowledging from the web page.
+- People as members, posting and acknowledging from the operator console.
 - A terminal UI.
 
 ## 15. Roadmap
