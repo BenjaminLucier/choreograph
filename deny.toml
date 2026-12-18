@@ -2,8 +2,16 @@
 # Run locally with `cargo deny check`.
 
 [graph]
-# A library builds for every target, so every target's dependencies count.
-all-features = true
+# The platforms we ship binaries for, plus the usual Linux dev target.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-musl",
+    "x86_64-unknown-linux-musl",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-pc-windows-msvc",
+    "x86_64-pc-windows-msvc",
+]
 
 [advisories]
 # Unmaintained crates and yanked versions fail too, not just vulnerabilities.
