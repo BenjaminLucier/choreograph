@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { Receipt, Thread } from "~/api/types.gen";
 import { Console } from "~/router";
@@ -7,9 +7,7 @@ import { expectNoAxeViolations, mount, until } from "~/test-support/browser";
 import { fakeApi, notFound, ok, visit } from "~/test-support/fake-api";
 import { fakeStream } from "~/test-support/fake-stream";
 
-const startedAt = location.pathname + location.search;
 beforeEach(() => visit("/"));
-afterEach(() => visit(startedAt));
 
 async function open(routes: Parameters<typeof fakeApi>[0] = {}) {
 	const fake = fakeStream();

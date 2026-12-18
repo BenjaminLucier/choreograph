@@ -55,7 +55,13 @@ export function fakeApi(routes: Record<string, Answer>) {
 	return { fetch, asked, routes };
 }
 
-/** The address bar, set before the console mounts so a test can start on a deep link. */
+/**
+ * The address bar, set before the console mounts so a test can start on a deep link. An address
+ * it already has is left alone: WebKit stops a page that rewrites its history more than 100 times
+ * in 10 seconds, and a shuffled suite of fast tests gets there. The entry's state stays, so the
+ * router does not stamp it again on every mount.
+ */
 export function visit(path: string): void {
-	history.replaceState(null, "", path);
+	if (location.pathname + location.search + location.hash === path) return;
+	history.replaceState(history.state, "", path);
 }
