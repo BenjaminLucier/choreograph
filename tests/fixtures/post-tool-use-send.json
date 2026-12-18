@@ -1,0 +1,1 @@
+{"session_id":"sess-1","transcript_path":"/tmp/t.jsonl","cwd":"/work/billing","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"mcp__choreography__send","tool_input":{"short":"Fixed invoice rounding"},"tool_response":{"content":[{"type":"text","text":"{}"}]},"tool_use_id":"toolu_02"}
