@@ -12,7 +12,7 @@ Thanks for helping out! Bug reports, ideas and pull requests are welcome.
 
 ## Building
 
-You need Rust 1.85 or newer. Tests use [`cargo-nextest`](https://nexte.st/),
+You need Rust 1.94 or newer. Tests use [`cargo-nextest`](https://nexte.st/),
 and the checks also use `cargo-deny` and `zizmor`.
 
 ```sh

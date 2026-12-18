@@ -20,7 +20,7 @@ With [Homebrew](https://brew.sh), on macOS and Linux:
 brew install BenjaminLucier/tap/choreograph
 ```
 
-With Rust 1.85 or later, from [crates.io](https://crates.io/crates/choreograph):
+With Rust 1.94 or later, from [crates.io](https://crates.io/crates/choreograph):
 
 ```sh
 cargo install --locked choreograph
