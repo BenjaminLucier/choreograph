@@ -6,7 +6,7 @@ Conventional Commit title, squash-merged into `main`.
 
 ## Releases
 
-Every release stays 0.0.x through step 11:
+Every release stays 0.0.x through step 15:
 
 - **Every step from 2 on is released** as the next 0.0.x: 0.0.2 after the skeleton, 0.0.3 after
   members, and so on up to 0.0.11 after the web page. Each `feat:` merge makes release-plz open a
@@ -15,7 +15,8 @@ Every release stays 0.0.x through step 11:
 - **0.0.1 is yanked** as soon as 0.0.2 is on crates.io: it is the old workflow library, nobody
   uses it, and nothing needs an upgrade path, deprecation or shim.
 - **There is no 0.1.0 yet.** The spec's core is done at step 9, and the hook and the web page
-  follow as 0.0.10 and 0.0.11; when to call it 0.1.0 is decided later.
+  follow as 0.0.10 and 0.0.11, and the operator console as 0.0.12 to 0.0.15; when to call it
+  0.1.0 is decided later.
 
 ## Standards this follows
 
@@ -37,6 +38,12 @@ Every release stays 0.0.x through step 11:
   SQLite file and talks to it through an `rmcp` client and the command line.
 - **logos:sqlx.** SQL only as literals in the `query!` family, offline data in `.sqlx/`, SQLite
   instead of Postgres.
+- **logos:typescript, logos:ui-kit, logos:product and logos:polish** for the operator console in
+  `web/`: Vite, Solid 2 and `@solidjs/router` as a client-rendered app, Tailwind with `cva` and
+  `data-*` state, Lucide one file per icon, Temporal for times, Biome, Vitest. The shared
+  `@logos/core` and the kit templates are read for how things are done but never imported: a
+  public crate can't depend on a git package, so the console keeps its own small copies of what
+  it uses.
 
 ## Decisions made along the way
 
@@ -50,6 +57,11 @@ Every release stays 0.0.x through step 11:
    retention) orders by an id that increases over time or compares with SQLite's `unixepoch`,
    never the raw text.
 3. **Minimum Rust is 1.94**, which sqlx 0.9 and jiff-sqlx 1 need.
+4. **The console is embedded with rust-embed**, behind the default `web` feature. Its built files
+   in `web/dist` are committed, so `cargo install` and `cargo build` never need Node; CI's web job
+   rebuilds them and fails if the committed copy differs. A debug build reads them from disk, so
+   `vite build --watch` and a reload are enough while working on the console.
+5. **The console's TypeScript types are generated from Rust**, and checked for drift the same way.
 
 ## Step 1: clear the ground
 
@@ -222,9 +234,76 @@ release: there is nothing to publish yet.
 
 **Release 0.0.11.**
 
+## Step 12: the operator console's foundation
+
+`feat: the operator console, a Solid app built into the binary`
+
+- `web/` holds the console: pnpm, Vite, Solid 2, `@solidjs/router`, Tailwind, Biome and Vitest,
+  set up from the logos templates. `just check` builds it; CI gets a web job (Linux only) that
+  lints, type-checks, tests, builds, and fails if `web/dist` differs from what is committed. The
+  Rust jobs use the committed `web/dist` and need no Node.
+- The `web` feature, on by default, embeds `web/dist` with rust-embed and serves it under the
+  loopback rule: hashed assets cached for a year, `index.html` `no-store` for every page path,
+  and a content security policy without `unsafe-inline`. `--no-default-features` builds and
+  serves only `/mcp` and `/health`, and `just check` builds that way too.
+- The stream moves to `/api/events`; the snapshot carries the members and the overview, and the
+  newest messages as today. The TypeScript types for every event come from the Rust types, with
+  a drift check.
+- The page: the three panes (the inspector pane says what selecting will show), the overview strip
+  with the connection state, the members, and the live feed. The colour switch (system, light,
+  dark) and the exact-time switch, both kept in the browser. The single-file page is deleted.
+- Tests: the embedded files are served with the right caching and policy, a page path serves
+  `index.html`, the console is absent without the feature and off loopback; in the browser, the
+  feed shows a message that arrives on the stream, and both switches stick across a reload.
+
+**Release 0.0.12.**
+
+## Step 13: the message inspector and threads
+
+`feat: inspect a message and its thread in the console`
+
+- `GET /api/messages/{id}`: the message with its full text and receipts. `GET /api/threads/{id}`:
+  every message in the thread, oldest first. Unknown ids are a problem+json 404.
+- Selecting a message opens it in the inspector, with its receipts, and from there its thread.
+  The selection is in the URL (`/messages/{id}`, `/threads/{id}`), so a reload keeps it.
+- Keys: `j` and `k` move through the feed, `Enter` inspects, `Escape` closes, none of them while
+  typing in a field.
+- Tests: receipts for delivered, seen, acknowledged with an emoji, and replied; a thread in order;
+  a 404 for an unknown id; in the browser, a deep link opens its message and the keys move the
+  selection.
+
+**Release 0.0.13.**
+
+## Step 14: the member inspector
+
+`feat: inspect a member in the console`
+
+- `GET /api/members/{id}`: status, follows, authority, last seen, inbox, the messages pending for
+  the member, and the messages it sent recently.
+- Selecting a member opens it in the inspector, at `/members/{id}`; its messages open in the
+  message inspector. Live events update what is shown.
+- Tests: a member's pending list follows sends and acknowledgements; no token is ever in a
+  response; in the browser, a deep link opens the member.
+
+**Release 0.0.14.**
+
+## Step 15: filters, search and history
+
+`feat: filter, search and scroll back through the console's feed`
+
+- `GET /api/messages` returns a page of messages newest first, filtered by tag, author, public or
+  private, pending, and words in the text, with an opaque cursor on `message.seq`.
+- The feed loads older pages as it scrolls, back to the oldest message kept, and live messages
+  that match the filters still arrive at the top. The filters are in the URL; `/` focuses search.
+- Tests: every filter alone and combined, a cursor walk that misses and repeats nothing while
+  messages are added, a 422 naming a bad parameter; in the browser, a filter from the URL narrows
+  the feed and scrolling loads older messages.
+
+**Release 0.0.15.**
+
 ## Later
 
 Each its own step and release, in whatever order use asks for them: summary coverage
 (`covers`), shared documents, signatures and federation, several boards per server, people as
-members through the web page, a terminal UI. The spec describes each; this plan grows a step when
-one is picked up.
+members through the operator console, a terminal UI. The spec describes each; this plan grows a
+step when one is picked up.
