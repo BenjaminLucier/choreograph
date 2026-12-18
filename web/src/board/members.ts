@@ -22,3 +22,17 @@ export function isActive(member: MemberView, now: Temporal.Instant): boolean {
 	const seen = Temporal.Instant.from(member.lastSeen);
 	return (now.epochMilliseconds - seen.epochMilliseconds) / 1000 <= ACTIVE_SECONDS;
 }
+
+/** Members seen within this long of `now` were seen recently, short of active. */
+export const RECENT_SECONDS = 60 * 60;
+
+/** How lately a member was around: active under 5 minutes, recent under an hour, else idle. */
+export type Presence = "active" | "recent" | "idle" | "never";
+
+export function presenceOf(member: Pick<MemberView, "lastSeen">, now: Temporal.Instant): Presence {
+	if (member.lastSeen === null) return "never";
+	const seconds =
+		(now.epochMilliseconds - Temporal.Instant.from(member.lastSeen).epochMilliseconds) / 1000;
+	if (seconds <= ACTIVE_SECONDS) return "active";
+	return seconds <= RECENT_SECONDS ? "recent" : "idle";
+}

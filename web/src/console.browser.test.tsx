@@ -34,7 +34,7 @@ describe("the console", () => {
 		await expect.element(page.getByText("editing src/billing")).toBeVisible();
 		await expect.element(members().getByText("Grace, schema")).toBeVisible();
 		await expect.element(page.getByText("Never seen").first()).toBeVisible();
-		await expect.element(page.getByText("Messages pending").first()).toBeVisible();
+		await expect.element(page.getByText("Awaiting acknowledgement").first()).toBeVisible();
 		await expect.element(page.getByText("first, older")).toBeVisible();
 		await expect.element(page.getByText("5 min ago")).toBeVisible();
 	});
@@ -58,8 +58,10 @@ describe("the console", () => {
 		await until(() => expect(text(items.first())).toContain("a message that just arrived"));
 		// A private reply says so, and to whom, and what it answers.
 		const newest = text(items.first());
-		expect(newest).toContain("Private, to");
-		expect(newest).toContain("Reply to msg_1");
+		expect(newest).toContain("Private");
+		expect(newest).toContain(grace.id);
+		// The parent is on the board, so the reply says whose words it answers.
+		expect(newest).toContain("Reply to Ada, billing: an older message");
 		expect(newest).toContain("#billing");
 		expect(text(items.nth(1))).toContain("an older message");
 	});

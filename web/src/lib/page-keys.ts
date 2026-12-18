@@ -36,7 +36,7 @@ export type PageKeyEvent = Pick<
 /**
  * Whether the page's shortcuts should leave this key press alone: an input method's composition,
  * a modifier held, a text field, a key a widget already handled, Enter on a focused button or
- * link (which presses it), a composite widget's own keys, or a modal dialog being open.
+ * link (which presses it), a composite widget's own keys, or a modal dialog or popover being open.
  */
 export function isPageKeyTaken(event: PageKeyEvent): boolean {
 	if (event.isComposing || event.keyCode === 229) return true;
@@ -46,5 +46,6 @@ export function isPageKeyTaken(event: PageKeyEvent): boolean {
 		if (event.key === "Enter" && event.target.closest(ACTIVATES)) return true;
 		if (event.target.closest(OWNS_KEYS)) return true;
 	}
-	return document.querySelector("dialog:modal") !== null;
+	// A popover that is open (the settings) has Escape and the arrows for itself.
+	return document.querySelector("dialog:modal, :popover-open") !== null;
 }

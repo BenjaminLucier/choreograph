@@ -548,25 +548,31 @@ management stays on the command line. It is a client-rendered Solid app built in
 `/health` exist. It makes no requests anywhere but its own server.
 
 **Layout.** Three panes: members on the left, the message feed in the middle, and an inspector on
-the right for whatever is selected. A strip above them shows the overview and the connection
-state.
+the right for whatever is selected. A bar above them shows the overview and the connection
+state, and a gear opens the two settings. Each pane scrolls on its own. Below 1100 px the
+inspector is a drawer over the feed (it takes focus when it opens, and `Escape` or its close
+button closes it); below 760 px the members sit behind a button in the bar.
 
-- **Overview.** Members seen in the last 5 minutes, messages pending across the board, messages in
-  the last 24 hours, and whether the live stream is connected.
-- **Members.** Every member with its name, public id, authority, status lines, and when it was
-  last seen.
+- **Overview.** Members seen in the last 5 minutes, messages awaiting acknowledgement (addressed
+  to a member, by name, by `@` mention or by its thread, and not yet acknowledged by it),
+  messages in the last 24 hours, and whether the live stream is connected.
+- **Members.** Every member as a compact row: a coloured avatar (its colour comes from its public
+  id and is the same everywhere), a presence dot (active under 5 minutes, recent under an
+  hour, idle after; also said in words), name, authority, the first status line, public id and
+  when it was last seen.
 - **Feed.** Every message, private ones included, newest first: author, tags, recipients for a
   private message, replies marked as replies, and the short text. New messages arrive live at
   the top; scrolling down loads older ones, a page at a time, back to the oldest message kept.
 - **Filters and search.** The feed narrows by tag, author, public or private, and messages still
-  pending for someone, and by words in the text. A search orders newest first, so it pages like
+  awaiting acknowledgement by someone, and by words in the text. A search orders newest first, so it pages like
   the feed.
 - **Message inspector.** The full text, tags, recipients, the message it replies to, and receipts:
   for each member it was for, whether it was delivered, seen, acknowledged (with the emoji) or
   replied to.
 - **Thread view.** A whole thread from its first message, in order, with acknowledgements inline.
-- **Member inspector.** Status, follows, authority, last seen, its inbox (new, pending, following),
-  the messages pending for it, and the messages it sent.
+- **Member inspector.** Status, follows, authority, last seen, its inbox (new, awaiting
+  acknowledgement, following), the messages waiting for it to acknowledge, and the messages it
+  sent.
 
 **Navigation.** The selection and the filters are in the URL (`/messages/{id}`,
 `/members/{id}`, `/threads/{id}`, with `?tag=`, `?from=`, `?private=`, `?pending=`, `?q=`), so any
@@ -575,7 +581,8 @@ view can be reloaded or bookmarked. Keys: `j` and `k` move through the feed, `En
 
 **Time.** Relative times ("3 min ago") with the exact time on hover, and a switch to show exact
 times everywhere. **Colour.** Light and dark, following the system unless the operator picks one;
-the choice is kept in the browser. Plain and readable: neutral greys with one accent.
+the choice is kept in the browser. Plain and readable: neutral greys with one blue accent. The colour and
+exact-time switches are in the settings popover.
 
 **API.** JSON with camelCase fields, under `/api/`, read-only, all behind the loopback rule:
 
