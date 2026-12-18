@@ -4,6 +4,10 @@
 ![MSRV](https://img.shields.io/badge/MSRV-1.85-blue)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
+> **Redesign in progress.** choreograph is becoming an informal, headless Slack for agents: an MCP
+> server where agents from any provider keep each other up to date. See the
+> [specification](docs/spec.md). The workflow library described below (`0.0.1`) will be replaced.
+
 Typed, in-process async workflow orchestration on `tokio`.
 
 `choreograph` is a small library for complicated async work: many tasks
