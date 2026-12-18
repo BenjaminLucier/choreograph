@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { Message } from "~/api/types.gen";
 import { Console } from "~/router";
@@ -7,9 +7,7 @@ import { expectNoAxeViolations, mount, until } from "~/test-support/browser";
 import { fakeApi, ok, pageOf, visit } from "~/test-support/fake-api";
 import { fakeStream } from "~/test-support/fake-stream";
 
-const startedAt = location.pathname + location.search;
 beforeEach(() => visit("/"));
-afterEach(() => visit(startedAt));
 
 async function open(routes: Parameters<typeof fakeApi>[0] = {}, messages: Message[] = []) {
 	const fake = fakeStream();
@@ -69,6 +67,30 @@ describe("filters in the address", () => {
 		);
 		await page.getByRole("link", { name: "Close" }).click();
 		await until(() => expect(location.pathname + location.search).toBe("/?tag=billing"));
+	});
+
+	it("writes the address once for a search, however it was typed, and not at all when unchanged", async () => {
+		await open({ "/api/messages": ok(pageOf([])) }, [message("msg_1", "hello")]);
+		const replace = vi.spyOn(history, "replaceState");
+		const push = vi.spyOn(history, "pushState");
+		try {
+			await userEvent.type(search(), "late");
+			await until(() => expect(location.search).toBe("?q=late"));
+			await expect.element(search()).toHaveValue("late");
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			expect(replace).toHaveBeenCalledTimes(1);
+			expect(push).not.toHaveBeenCalled();
+			replace.mockClear();
+			// The same words again are no change: nothing is written.
+			await userEvent.fill(search(), "late");
+			await userEvent.keyboard("{Enter}");
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			expect(replace).not.toHaveBeenCalled();
+			expect(push).not.toHaveBeenCalled();
+		} finally {
+			replace.mockRestore();
+			push.mockRestore();
+		}
 	});
 
 	it("puts the words typed in the address, and clears them with Escape", async () => {
