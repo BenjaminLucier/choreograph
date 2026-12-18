@@ -274,8 +274,8 @@ pub(crate) async fn add(
 pub(crate) async fn recent(conn: &mut SqliteConnection, limit: i64) -> Result<Vec<Message>> {
     sqlx::query_as!(
         Row,
-        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short", m."full_chars",
-                  m."sent_at",
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String"
            from "message" m left join "member" a on a."id" = m."author_id"
@@ -307,8 +307,8 @@ pub(crate) async fn full(conn: &mut SqliteConnection, ids: &[String]) -> Result<
     let ids_json = serde_json::to_string(ids).context("writing the ids")?;
     let rows = sqlx::query_as!(
         Row,
-        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short", m."full_chars",
-                  m."sent_at",
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String"
            from "message" m left join "member" a on a."id" = m."author_id"

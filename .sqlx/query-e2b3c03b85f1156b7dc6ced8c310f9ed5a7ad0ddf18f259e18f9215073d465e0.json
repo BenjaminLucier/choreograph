@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\", m.\"full_chars\",\n                  m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))",
   "describe": {
     "columns": [
       {
@@ -101,5 +101,5 @@
       true
     ]
   },
-  "hash": "3d6bad498da1a5240fcc338b13d353b2d15b96b5c37c0eef20a4a729a79b8346"
+  "hash": "e2b3c03b85f1156b7dc6ced8c310f9ed5a7ad0ddf18f259e18f9215073d465e0"
 }

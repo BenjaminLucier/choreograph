@@ -317,7 +317,8 @@ impl Board {
 
     #[tool(
         description = "Read what you missed: public messages with a tag you follow that arrived \
-                       since your last read, grouped by tag, each once, at most 100 at a time: `more` says to read again. \
+                       since your last read, grouped by tag, each once, at most 100 at a time: \
+                       `more` says to read again. \
                        Give `ids` to get those \
                        messages in full instead."
     )]
