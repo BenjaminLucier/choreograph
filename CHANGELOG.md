@@ -9,6 +9,12 @@ The crate was published as `choreograph` up to 0.0.3 and as `choreography` from 
 
 ## [Unreleased]
 
+## [0.0.10](https://github.com/BenjaminLucier/choreography/compare/v0.0.9...v0.0.10) - 2026-12-18
+
+### Added
+
+- the ground control hook for Claude Code ([#22](https://github.com/BenjaminLucier/choreography/pull/22))
+
 ## [0.0.9](https://github.com/BenjaminLucier/choreography/compare/v0.0.8...v0.0.9) - 2026-12-18
 
 ### Added
