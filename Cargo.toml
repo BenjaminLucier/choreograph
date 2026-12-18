@@ -1,6 +1,6 @@
 [package]
 name = "choreograph"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 # Oldest Rust the crate builds with, checked by CI: the highest `rust-version` among the
 # dependencies (sqlx and jiff-sqlx say 1.94).
