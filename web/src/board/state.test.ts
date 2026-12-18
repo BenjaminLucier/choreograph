@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message, StreamEvent } from "~/api/types.gen";
-import { apply, type BoardState, emptyBoard, MAX_MESSAGES } from "./state";
+import { apply, type BoardState, emptyBoard, MAX_MESSAGES, SNAPSHOT_MESSAGES } from "./state";
 
 const message = (id: string, extra: Partial<Message> = {}): Message => ({
 	id,
@@ -26,12 +26,20 @@ const snapshot = (messages: Message[] = []): StreamEvent => ({
 const run = (events: StreamEvent[], from: BoardState = emptyBoard) => events.reduce(apply, from);
 
 describe("the board", () => {
+	it("is not complete when the snapshot is full, so older messages may exist", () => {
+		const full = Array.from({ length: SNAPSHOT_MESSAGES }, (_, n) => message(`msg_${n}`));
+		expect(run([snapshot(full)]).complete).toBe(false);
+		expect(emptyBoard.complete).toBe(false);
+	});
+
 	it("is loaded once the snapshot arrives, with everything the snapshot holds", () => {
 		const board = run([snapshot([message("msg_2"), message("msg_1")])]);
 		expect(board.loaded).toBe(true);
 		expect(board.members.map((member) => member.id)).toEqual(["m_aaaaaa"]);
 		expect(board.messages.map((m) => m.id)).toEqual(["msg_2", "msg_1"]);
 		expect(board.overview).toEqual(overview);
+		// Fewer than the snapshot can hold: this is everything.
+		expect(board.complete).toBe(true);
 	});
 
 	it("puts a new message first and keeps one that arrives twice where it is", () => {

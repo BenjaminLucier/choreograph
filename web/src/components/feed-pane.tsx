@@ -1,25 +1,34 @@
 import Check from "@lucide/solid/icons/check";
 import CornerUpLeft from "@lucide/solid/icons/corner-up-left";
 import Lock from "@lucide/solid/icons/lock";
-import { useLocation } from "@solidjs/router";
-import { createMemo, For, Show } from "solid-js";
+import { useLocation, useNavigate } from "@solidjs/router";
+import { createMemo, For, onSettled, Show } from "solid-js";
+import type { ApiError } from "~/api/client";
 import type { Message } from "~/api/types.gen";
 import { useConsole } from "~/board/console-context";
+import type { Feed } from "~/board/feed";
+import { type Filters, isFiltered, useFilterSearch } from "~/board/filters";
 import { messagePath, parseSelection } from "~/board/selection";
 import { cx } from "~/ui/cx";
-import { EmptyState, LoadingLine } from "~/ui/states";
+import { EmptyState, ErrorState, LoadingLine } from "~/ui/states";
+import { FilterBar } from "./filter-bar";
 import { MemberLink } from "./member-link";
 import { Unreachable } from "./members-pane";
 import { Pane } from "./pane";
 import { Time } from "./time";
 
-export function FeedPane() {
+export function FeedPane(props: { feed: Feed; filters: () => Filters }) {
 	const { board, connection } = useConsole();
+	const navigate = useNavigate();
+	const location = useLocation();
+	const feed = () => props.feed;
+	const filtered = () => isFiltered(props.filters());
 	return (
 		<Pane
 			title="Messages"
-			count={board().loaded ? board().messages.length : undefined}
+			count={board().loaded ? feed().messages().length : undefined}
 			class="lg:border-r"
+			toolbar={<FilterBar filters={props.filters} />}
 		>
 			<Show
 				when={board().loaded}
@@ -29,27 +38,128 @@ export function FeedPane() {
 					</Show>
 				}
 			>
-				<Show
-					when={board().messages.length > 0}
-					fallback={
-						<EmptyState
-							message="Nothing has been said yet."
-							description="Messages from every member show up here as they are sent, newest first, private ones included. Public ones are open to everyone on the board; private ones go only to the members they name."
-						/>
-					}
-				>
-					<ol class="flex flex-col gap-2" aria-label="Messages, newest first">
-						<For each={board().messages}>{(message) => <MessageCard message={message} />}</For>
-					</ol>
+				<Show when={!feed().loading()} fallback={<LoadingLine what="messages" />}>
+					<Show
+						when={feed().messages().length > 0}
+						fallback={
+							<Show
+								when={feed().failure()}
+								fallback={
+									<Show
+										when={filtered()}
+										fallback={
+											<EmptyState
+												message="Nothing has been said yet."
+												description="Messages from every member show up here as they are sent, newest first, private ones included. Public ones are open to everyone on the board; private ones go only to the members they name."
+											/>
+										}
+									>
+										<EmptyState
+											message="No messages match these filters"
+											description={
+												<>
+													Nothing has been said that fits all of them at once.{" "}
+													<button
+														type="button"
+														class="text-accent underline"
+														onClick={() => navigate(location.pathname)}
+													>
+														Clear filters
+													</button>
+												</>
+											}
+										/>
+									</Show>
+								}
+							>
+								{(failure) => <Failed failure={failure()} what="messages" retry={feed().retry} />}
+							</Show>
+						}
+					>
+						<Show when={feed().waiting() > 0}>
+							<button
+								type="button"
+								class="mb-2 w-full rounded-md border border-accent px-3 py-1.5 text-accent hover:bg-tint focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+								onClick={() => {
+									feed().refresh();
+									document
+										.querySelector('[aria-label="Messages, newest first"]')
+										?.scrollIntoView({ block: "start" });
+								}}
+							>
+								{feed().waiting() === 1 ? "1 new message" : `${feed().waiting()} new messages`} —
+								refresh
+							</button>
+						</Show>
+						<ol class="flex flex-col gap-2" aria-label="Messages, newest first">
+							<For each={feed().messages()}>{(message) => <MessageCard message={message} />}</For>
+						</ol>
+						<FeedEnd feed={feed()} />
+					</Show>
 				</Show>
 			</Show>
 		</Pane>
 	);
 }
 
+function Failed(props: { failure: ApiError; what: string; retry: () => void }) {
+	return (
+		<ErrorState
+			message={`Couldn't load ${props.what}.`}
+			description={
+				<>
+					{props.failure.code === "network" || props.failure.code === "unexpected"
+						? "The board didn't answer as expected."
+						: props.failure.message}{" "}
+					Nothing was changed.{" "}
+					<button type="button" class="text-accent underline" onClick={props.retry}>
+						Try again
+					</button>
+				</>
+			}
+		/>
+	);
+}
+
+/** Under the last message: more on the way, a failure, a way to ask, or the end. */
+function FeedEnd(props: { feed: Feed }) {
+	const feed = () => props.feed;
+	return (
+		<div class="mt-3 text-center text-xs text-ink-muted">
+			<Show
+				when={feed().failure()}
+				fallback={
+					<Show when={feed().hasMore()} fallback={<p>No older messages</p>}>
+						<Show when={feed().loadingMore()} fallback={<Sentinel feed={feed()} />}>
+							<LoadingLine what="older messages" />
+						</Show>
+					</Show>
+				}
+			>
+				{(failure) => <Failed failure={failure()} what="older messages" retry={feed().retry} />}
+			</Show>
+		</div>
+	);
+}
+
+/** Asks for the next page when it scrolls into view, and again if it is still in view after. */
+function Sentinel(props: { feed: Feed }) {
+	let element: HTMLDivElement | undefined;
+	let observer: IntersectionObserver | undefined;
+	onSettled(() => {
+		observer = new IntersectionObserver((entries) => {
+			if (entries.some((entry) => entry.isIntersecting)) props.feed.loadMore();
+		});
+		if (element) observer.observe(element);
+		return () => observer?.disconnect();
+	});
+	return <div ref={element} data-feed-end class="h-px" aria-hidden="true" />;
+}
+
 function MessageCard(props: { message: Message }) {
 	const { board, nameOf, cursor, setCursor } = useConsole();
 	const location = useLocation();
+	const search = useFilterSearch();
 	const message = () => props.message;
 	const inspected = createMemo(() => {
 		const selection = parseSelection(location.pathname);
@@ -110,7 +220,7 @@ function MessageCard(props: { message: Message }) {
 			</div>
 			<p class="mt-1.5 text-pretty whitespace-pre-wrap [overflow-wrap:anywhere]">
 				<a
-					href={messagePath(message().id)}
+					href={messagePath(message().id) + search()}
 					aria-current={inspected() ? "true" : undefined}
 					class="after:absolute after:inset-0 hover:underline focus-visible:underline"
 					onClick={() => setCursor(message().id)}

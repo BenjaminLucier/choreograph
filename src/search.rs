@@ -13,7 +13,7 @@ const DEFAULT_LIMIT: i64 = 20;
 pub(crate) const MOST: i64 = 100;
 
 /// The longest a query may be, in characters: a few dozen words, far more than a search needs.
-const QUERY_CHARS: usize = 200;
+pub(crate) const QUERY_CHARS: usize = 200;
 
 /// A search that passed [`check`], ready to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +104,7 @@ fn is_member_id(id: &str) -> bool {
 /// `*`, `-`, `:`, `^`, parentheses and the words `AND`, `OR`, `NOT` and `NEAR` as plain text, so
 /// no query can be syntax that fails. A piece with no letter or digit in it (`-`, `""`, `*`) has
 /// no word to look for and is dropped; `None` when nothing is left.
-fn match_expression(query: &str) -> Option<String> {
+pub(crate) fn match_expression(query: &str) -> Option<String> {
     let terms: Vec<String> = query
         .split_whitespace()
         .filter(|term| term.chars().any(char::is_alphanumeric))

@@ -68,7 +68,8 @@ fn loopback_host(host: &str) -> bool {
             .is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
-/// The console's routes, behind the loopback rule: `/api/events`, `/api/messages/{id}`,
+/// The console's routes, behind the loopback rule: `/api/events`, `/api/messages`,
+/// `/api/messages/{id}`,
 /// `/api/threads/{id}`, `/api/members/{id}`, the files in `web/dist`, and
 /// `index.html` for any other page path, so a reload on `/members/m_7c2k3d` works.
 pub(crate) fn routes(app: Arc<AppState>, streams: CancellationToken) -> Router {
@@ -79,6 +80,7 @@ pub(crate) fn routes(app: Arc<AppState>, streams: CancellationToken) -> Router {
     guarded(
         Router::new()
             .route("/api/events", events)
+            .route("/api/messages", get(api::messages))
             .route("/api/messages/{id}", get(api::message))
             .route("/api/threads/{id}", get(api::thread))
             .route("/api/members/{id}", get(api::member))

@@ -3,6 +3,9 @@ import type { MemberView, Message, Overview, StreamEvent } from "~/api/types.gen
 /** The oldest messages fall off the feed past this many, so a console left open stays small. */
 export const MAX_MESSAGES = 1000;
 
+/** How many messages the board's snapshot holds at most (`SNAPSHOT_MESSAGES` in `stream.rs`). */
+export const SNAPSHOT_MESSAGES = 200;
+
 /** What the console knows about the board, built from the stream by `apply`. */
 export interface BoardState {
 	/** False until the first snapshot arrives. */
@@ -10,6 +13,11 @@ export interface BoardState {
 	readonly members: readonly MemberView[];
 	/** Newest first, private ones included. */
 	readonly messages: readonly Message[];
+	/**
+	 * Whether `messages` is everything the board has: the snapshot held fewer than it can, so
+	 * there is nothing older to scroll back to.
+	 */
+	readonly complete: boolean;
 	/** Who acknowledged which message, and with which emoji (`null` for none). */
 	readonly acknowledgements: Readonly<Record<string, Readonly<Record<string, string | null>>>>;
 	readonly overview: Overview | null;
@@ -19,6 +27,7 @@ export const emptyBoard: BoardState = {
 	loaded: false,
 	members: [],
 	messages: [],
+	complete: false,
 	acknowledgements: {},
 	overview: null,
 };
@@ -32,6 +41,7 @@ export function apply(state: BoardState, event: StreamEvent): BoardState {
 				loaded: true,
 				members: event.members,
 				messages: event.messages,
+				complete: event.messages.length < SNAPSHOT_MESSAGES,
 				acknowledgements: {},
 				overview: event.overview,
 			};
