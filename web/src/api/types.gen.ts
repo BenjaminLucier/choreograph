@@ -49,5 +49,94 @@ messages: Array<Message>, } | { "type": "overview", overview: Overview, };
 
 export type BoardEvent = { "type": "member", id: string, name: string | null, authority: boolean, lastSeen: string | null, } | { "type": "status", id: string, status: Array<string>, } | { "type": "message" } & Message | { "type": "acknowledged", id: string, ids: Array<string>, emoji: string | null, };
 
+export type ReceiptState = "delivered" | "seen" | "acknowledged" | "replied";
+
+export type Receipt = { member: Author, state: ReceiptState, 
+/**
+ * The emoji they acknowledged with, if any; kept once they have replied too.
+ */
+emoji?: string, 
+/**
+ * When the message reached that state.
+ */
+at: string, };
+
+export type Acknowledgement = { member: Author, 
+/**
+ * The emoji they gave, if any. A reply acknowledges what it answers with none.
+ */
+emoji: string | null, at: string, };
+
+export type MessageDetail = { 
+/**
+ * The full text; `null` when the message has only its `short`.
+ */
+full: string | null, 
+/**
+ * How far the message got with each member it was for, in the order of their ids. Empty for
+ * a public message nobody was addressed in.
+ */
+receipts: Array<Receipt>, id: string, from: Author, short: string, 
+/**
+ * In alphabetical order.
+ */
+tags: Array<string>, 
+/**
+ * `null` for a public message; for a private one, the other members of its group (a reply
+ * lists the group without the reply's own author), sorted.
+ */
+to: Array<string> | null, 
+/**
+ * The message this one replies to.
+ */
+replyTo: string | null, 
+/**
+ * The root's id: the message's own id when it is a root.
+ */
+thread: string, sentAt: string, 
+/**
+ * The length of `full` in characters, present only when there is a `full`.
+ */
+fullChars?: number, };
+
+export type ThreadMessage = { 
+/**
+ * In the order they were made.
+ */
+acknowledgements: Array<Acknowledgement>, id: string, from: Author, short: string, 
+/**
+ * In alphabetical order.
+ */
+tags: Array<string>, 
+/**
+ * `null` for a public message; for a private one, the other members of its group (a reply
+ * lists the group without the reply's own author), sorted.
+ */
+to: Array<string> | null, 
+/**
+ * The message this one replies to.
+ */
+replyTo: string | null, 
+/**
+ * The root's id: the message's own id when it is a root.
+ */
+thread: string, sentAt: string, 
+/**
+ * The length of `full` in characters, present only when there is a `full`.
+ */
+fullChars?: number, };
+
+export type Thread = { 
+/**
+ * The root's id.
+ */
+id: string, 
+/**
+ * Oldest first, by the order they were stored in.
+ */
+messages: Array<ThreadMessage>, };
+
+export type Problem = { type: string, title: string, status: number, detail: string | null, code: string, };
+
 /** Everything the stream says: what `Update` and `BoardEvent` describe. */
 export type StreamEvent = Update | BoardEvent;

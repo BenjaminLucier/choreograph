@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"id\", d.\"member_id\", r.\"name\", m.\"sent_at\" as \"sent_at: jiff_sqlx::Timestamp\",\n                  d.\"seen_at\" as \"seen_at: jiff_sqlx::Timestamp\",\n                  d.\"acknowledged_at\" as \"acknowledged_at: jiff_sqlx::Timestamp\",\n                  d.\"emoji\",\n                  (select x.\"sent_at\" from \"message\" x\n                   where x.\"thread_id\" = m.\"thread_id\" and x.\"author_id\" = d.\"member_id\"\n                     and x.\"seq\" > m.\"seq\"\n                   order by x.\"seq\" limit 1) as \"replied_at?: jiff_sqlx::Timestamp\"\n           from \"message\" m\n           join \"delivery\" d on d.\"message_seq\" = m.\"seq\"\n           left join \"member\" r on r.\"id\" = d.\"member_id\"\n           where m.\"author_id\" = $1 and m.\"id\" in (select \"value\" from json_each($2))\n           order by m.\"id\", d.\"member_id\"",
+  "query": "select m.\"id\", d.\"member_id\", r.\"name\", m.\"sent_at\" as \"sent_at: jiff_sqlx::Timestamp\",\n                  d.\"seen_at\" as \"seen_at: jiff_sqlx::Timestamp\",\n                  d.\"acknowledged_at\" as \"acknowledged_at: jiff_sqlx::Timestamp\",\n                  d.\"emoji\",\n                  (select x.\"sent_at\" from \"message\" x\n                   where x.\"thread_id\" = m.\"thread_id\" and x.\"author_id\" = d.\"member_id\"\n                     and x.\"seq\" > m.\"seq\"\n                   order by x.\"seq\" limit 1) as \"replied_at?: jiff_sqlx::Timestamp\"\n           from \"message\" m\n           join \"delivery\" d on d.\"message_seq\" = m.\"seq\"\n           left join \"member\" r on r.\"id\" = d.\"member_id\"\n           where ($1 is null or m.\"author_id\" = $1) and m.\"id\" in (select \"value\" from json_each($2))\n           order by m.\"id\", d.\"member_id\"",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "bfcfcd0c75a3eeeae45d7d540e77f25414d1b4a5d4bfb41f6f201f7dc43758ce"
+  "hash": "b1ffac484cd5e787346ee6a687d2f2b02fef0ecc27a0d6ab8d70f4df216564d4"
 }

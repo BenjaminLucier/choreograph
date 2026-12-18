@@ -136,6 +136,16 @@ impl Board {
         String::from_utf8_lossy(&reply).into_owned()
     }
 
+    /// A `GET` of an API route on the loopback host: the status code, the content type and the
+    /// JSON body.
+    fn api(&self, path: &str) -> (u16, String, Value) {
+        let reply = self.get(path, &self.local());
+        let status = reply.split_whitespace().nth(1).unwrap().parse().unwrap();
+        let content_type = header(&reply, "content-type").unwrap_or_default();
+        let value = serde_json::from_str(body(&reply)).unwrap_or(Value::Null);
+        (status, content_type, value)
+    }
+
     fn request(&self, path: &str, host: &str) -> TcpStream {
         self.open("GET", path, host, &[])
     }
@@ -277,6 +287,8 @@ fn the_console_is_served_on_loopback_with_a_policy_that_allows_nothing_external(
     for path in [
         "/",
         "/api/events",
+        "/api/messages/msg_7c2k3d4f5g",
+        "/api/threads/msg_7c2k3d4f5g",
         "/assets/anything.js",
         "/members/m_7c2k3d",
     ] {
@@ -372,6 +384,8 @@ fn bound_to_another_address_only_mcp_and_health_are_served() {
     for path in [
         "/",
         "/api/events",
+        "/api/messages/msg_7c2k3d4f5g",
+        "/api/threads/msg_7c2k3d4f5g",
         "/assets/anything.js",
         "/members/m_7c2k3d",
         "/theme.js",
@@ -515,6 +529,232 @@ async fn the_snapshot_has_the_overview_and_the_stream_keeps_it_current() {
     assert!(!stream.seen.contains(&quiet.token));
 }
 
+/// The receipts of a message by the id of the member they are about.
+#[cfg(feature = "web")]
+fn receipts_by_member(detail: &Value) -> std::collections::BTreeMap<String, Value> {
+    detail["receipts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|receipt| {
+            (
+                receipt["member"]["id"].as_str().unwrap().to_owned(),
+                receipt.clone(),
+            )
+        })
+        .collect()
+}
+
+#[cfg(feature = "web")]
+#[tokio::test]
+async fn a_message_comes_with_its_full_text_and_how_far_it_got_with_each_recipient() {
+    let board = Board::start("127.0.0.1:0");
+    let sender = board.add_member("sender");
+    let quiet = board.add_member("never connects");
+    let reader = board.add_member("reads it");
+    let acker = board.add_member("acknowledges it");
+    let replier = board.add_member("replies to it");
+    let a = board.connect(&sender.token).await;
+    let sent = call(
+        &a,
+        "send",
+        json!({
+            "short": "please look <b>now</b>",
+            "full": "the long text\nover two lines",
+            "tags": ["review", "billing"],
+            "to": [quiet.id, reader.id, acker.id, replier.id],
+        }),
+    )
+    .await;
+    let id = sent["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/messages/{id}");
+
+    // Stored and visible to all four, and nobody has done anything yet.
+    let (status, content_type, detail) = board.api(&path);
+    assert_eq!(status, 200);
+    assert_eq!(content_type, "application/json");
+    assert_eq!(detail["id"], json!(id));
+    assert_eq!(detail["from"]["id"], json!(sender.id));
+    assert_eq!(detail["short"], "please look <b>now</b>");
+    assert_eq!(detail["full"], "the long text\nover two lines");
+    assert_eq!(detail["tags"], json!(["billing", "review"]));
+    assert_eq!(detail["replyTo"], Value::Null);
+    assert_eq!(detail["thread"], json!(id));
+    let mut recipients: Vec<&str> = detail["to"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    recipients.sort_unstable();
+    let mut want = [&quiet.id, &reader.id, &acker.id, &replier.id].map(String::as_str);
+    want.sort_unstable();
+    assert_eq!(recipients, want);
+    let receipts = receipts_by_member(&detail);
+    assert_eq!(receipts.len(), 4);
+    assert!(receipts.values().all(|r| r["state"] == "delivered"));
+    assert_eq!(receipts[&quiet.id]["member"]["name"], "never connects");
+
+    // One reads, one acknowledges with an emoji, one replies; the fourth does nothing.
+    let b = board.connect(&reader.token).await;
+    call(&b, "read", json!({})).await;
+    let c = board.connect(&acker.token).await;
+    call(&c, "acknowledge", json!({ "ids": [id], "emoji": "👀" })).await;
+    let d = board.connect(&replier.token).await;
+    let reply = call(&d, "send", json!({ "short": "on it", "reply_to": id })).await;
+
+    let (_, _, detail) = board.api(&path);
+    let receipts = receipts_by_member(&detail);
+    assert_eq!(receipts[&quiet.id]["state"], "delivered");
+    assert_eq!(receipts[&reader.id]["state"], "seen");
+    assert_eq!(receipts[&acker.id]["state"], "acknowledged");
+    assert_eq!(receipts[&acker.id]["emoji"], "👀");
+    assert_eq!(receipts[&replier.id]["state"], "replied");
+    assert!(receipts[&reader.id].get("emoji").is_none());
+    for receipt in receipts.values() {
+        assert!(receipt["at"].as_str().unwrap().ends_with('Z'), "{receipt}");
+    }
+    // The author's `read` says the same: one definition of how far a message got.
+    let read = call(&a, "read", json!({ "ids": [id] })).await;
+    let sorted = |receipts: &Value| {
+        let mut receipts = receipts.as_array().unwrap().clone();
+        receipts.sort_by_key(|r| r["member"]["id"].as_str().unwrap().to_owned());
+        receipts
+    };
+    assert_eq!(
+        sorted(&read["messages"][0]["receipts"]),
+        sorted(&detail["receipts"])
+    );
+
+    // A reply is a message too, and the operator sees it.
+    let (_, _, reply) = board.api(&format!("/api/messages/{}", reply["id"].as_str().unwrap()));
+    assert_eq!(reply["replyTo"], json!(id));
+    assert_eq!(reply["thread"], json!(id));
+    assert_eq!(reply["full"], Value::Null);
+    // No token, in anything the console is sent.
+    for issued in [&sender, &quiet, &reader, &acker, &replier] {
+        for text in [detail.to_string(), reply.to_string()] {
+            assert!(!text.contains(issued.token.as_str()));
+            assert!(!text.to_lowercase().contains("token"));
+        }
+    }
+}
+
+#[cfg(feature = "web")]
+#[tokio::test]
+async fn a_public_message_has_receipts_only_for_members_it_was_for_through_a_mention() {
+    let board = Board::start("127.0.0.1:0");
+    let sender = board.add_member("sender");
+    let mentioned = board.add_member("mentioned");
+    let follower = board.add_member("follows billing");
+    let a = board.connect(&sender.token).await;
+    let f = board.connect(&follower.token).await;
+    call(&f, "profile", json!({ "follows": ["billing"] })).await;
+    let sent = call(
+        &a,
+        "send",
+        json!({ "short": format!("hello @{}", mentioned.id), "tags": ["billing"] }),
+    )
+    .await;
+    let (status, _, detail) = board.api(&format!("/api/messages/{}", sent["id"].as_str().unwrap()));
+    assert_eq!(status, 200);
+    assert_eq!(detail["to"], Value::Null);
+    let receipts = receipts_by_member(&detail);
+    assert_eq!(receipts.keys().collect::<Vec<_>>(), [&mentioned.id]);
+    assert_eq!(receipts[&mentioned.id]["state"], "delivered");
+}
+
+#[cfg(feature = "web")]
+#[tokio::test]
+async fn a_thread_is_every_message_oldest_first_with_its_acknowledgements() {
+    let board = Board::start("127.0.0.1:0");
+    let a = board.add_member("author");
+    let b = board.add_member("second");
+    let c = board.add_member("third");
+    let ca = board.connect(&a.token).await;
+    let cb = board.connect(&b.token).await;
+    let cc = board.connect(&c.token).await;
+    let root = call(
+        &ca,
+        "send",
+        json!({ "short": "the root", "to": [b.id, c.id] }),
+    )
+    .await;
+    let root_id = root["id"].as_str().unwrap().to_owned();
+    // Another thread in between must not leak in.
+    call(&ca, "send", json!({ "short": "elsewhere" })).await;
+    let first = call(
+        &cb,
+        "send",
+        json!({ "short": "first reply", "reply_to": root_id }),
+    )
+    .await;
+    let first_id = first["id"].as_str().unwrap().to_owned();
+    call(
+        &cc,
+        "acknowledge",
+        json!({ "ids": [root_id], "emoji": "🙌" }),
+    )
+    .await;
+    let second = call(
+        &ca,
+        "send",
+        json!({ "short": "second reply", "reply_to": first_id }),
+    )
+    .await;
+    let second_id = second["id"].as_str().unwrap().to_owned();
+
+    let (status, content_type, thread) = board.api(&format!("/api/threads/{root_id}"));
+    assert_eq!(status, 200);
+    assert_eq!(content_type, "application/json");
+    assert_eq!(thread["id"], json!(root_id));
+    let messages = thread["messages"].as_array().unwrap();
+    let ids: Vec<&Value> = messages.iter().map(|m| &m["id"]).collect();
+    assert_eq!(ids, [&json!(root_id), &json!(first_id), &json!(second_id)]);
+    assert_eq!(messages[1]["replyTo"], json!(root_id));
+    assert_eq!(messages[2]["replyTo"], json!(first_id));
+    assert!(messages.iter().all(|m| m["thread"] == json!(root_id)));
+    // B's reply acknowledged the root without an emoji; C then acknowledged it with one.
+    let acks = messages[0]["acknowledgements"].as_array().unwrap();
+    assert_eq!(acks.len(), 2);
+    assert_eq!(acks[0]["member"]["id"], json!(b.id));
+    assert_eq!(acks[0]["emoji"], Value::Null);
+    assert_eq!(acks[1]["member"]["id"], json!(c.id));
+    assert_eq!(acks[1]["emoji"], "🙌");
+    assert_eq!(acks[1]["member"]["name"], "third");
+    // No token, in anything the console is sent.
+    assert!(!thread.to_string().to_lowercase().contains("token"));
+    for member in [&a, &b, &c] {
+        assert!(!thread.to_string().contains(&member.token));
+    }
+}
+
+#[cfg(feature = "web")]
+#[test]
+fn an_unknown_message_or_thread_is_a_problem_json_404_with_a_stable_code() {
+    let board = Board::start("127.0.0.1:0");
+    for (path, code) in [
+        ("/api/messages/msg_0000000000", "message_not_found"),
+        ("/api/messages/anything-at-all", "message_not_found"),
+        ("/api/threads/msg_0000000000", "thread_not_found"),
+    ] {
+        let reply = board.get(path, &board.local());
+        assert!(reply.starts_with("HTTP/1.1 404"), "{path}: {reply}");
+        assert_eq!(
+            header(&reply, "content-type").as_deref(),
+            Some("application/problem+json")
+        );
+        let problem: Value = serde_json::from_str(body(&reply)).unwrap();
+        assert_eq!(problem["code"], code);
+        assert_eq!(problem["status"], 404);
+        assert!(problem["title"].is_string());
+        assert!(problem["type"].as_str().unwrap().ends_with(code));
+    }
+    // Only reading.
+    let post = board.send("POST", "/api/messages/msg_0000000000", &board.local());
+    assert!(post.starts_with("HTTP/1.1 405"), "{post}");
+}
+
 #[cfg(feature = "web")]
 #[cfg(unix)]
 #[test]
@@ -552,6 +792,8 @@ fn without_the_web_feature_only_mcp_and_health_are_served_even_on_loopback() {
     for path in [
         "/",
         "/api/events",
+        "/api/messages/msg_7c2k3d4f5g",
+        "/api/threads/msg_7c2k3d4f5g",
         "/assets/anything.js",
         "/members/m_7c2k3d",
         "/theme.js",

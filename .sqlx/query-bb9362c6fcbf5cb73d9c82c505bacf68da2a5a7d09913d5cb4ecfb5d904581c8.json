@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "select m.\"id\", d.\"member_id\", r.\"name\",\n                  d.\"acknowledged_at\" as \"acknowledged_at!: jiff_sqlx::Timestamp\", d.\"emoji\"\n           from \"delivery\" d\n           join \"message\" m on m.\"seq\" = d.\"message_seq\"\n           left join \"member\" r on r.\"id\" = d.\"member_id\"\n           where m.\"thread_id\" = $1 and d.\"acknowledged_at\" is not null\n           order by m.\"seq\", unixepoch(d.\"acknowledged_at\", 'subsec'), d.\"member_id\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "member_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "delivery",
+            "name": "member_id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "acknowledged_at!: jiff_sqlx::Timestamp",
+        "ordinal": 3,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "delivery",
+            "name": "acknowledged_at"
+          }
+        }
+      },
+      {
+        "name": "emoji",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "delivery",
+            "name": "emoji"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "bb9362c6fcbf5cb73d9c82c505bacf68da2a5a7d09913d5cb4ecfb5d904581c8"
+}

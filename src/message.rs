@@ -684,6 +684,67 @@ pub(crate) async fn everything(conn: &mut SqliteConnection, limit: i64) -> Resul
     .collect()
 }
 
+/// One message of any kind, private ones included, for the operator console: its compact form and
+/// its full text (`None` when it has none). `None` when there is no such message.
+#[cfg(feature = "web")]
+pub(crate) async fn operator_view(
+    conn: &mut SqliteConnection,
+    id: &str,
+) -> Result<Option<(Message, Option<String>)>> {
+    let row = sqlx::query_as!(
+        Row,
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
+                  (select json_group_array(t."tag") from "message_tag" t
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
+           from "message" m left join "member" a on a."id" = m."author_id"
+           where m."id" = $1"#,
+        id
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .context("reading the message")?;
+    let Some(row) = row else { return Ok(None) };
+    let full = sqlx::query_scalar!(r#"select "full" from "message" where "id" = $1"#, id)
+        .fetch_one(&mut *conn)
+        .await
+        .context("reading the full text")?;
+    Ok(Some((row.into_message()?, full)))
+}
+
+/// Every message of the thread whose root is `thread_id`, private ones included, oldest first: by
+/// `seq`, never by the time text. Empty when there is no such thread.
+#[cfg(feature = "web")]
+pub(crate) async fn thread(conn: &mut SqliteConnection, thread_id: &str) -> Result<Vec<Message>> {
+    sqlx::query_as!(
+        Row,
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
+                  (select json_group_array(t."tag") from "message_tag" t
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
+           from "message" m left join "member" a on a."id" = m."author_id"
+           where m."thread_id" = $1
+           order by m."seq""#,
+        thread_id
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the thread")?
+    .into_iter()
+    .map(Row::into_message)
+    .collect()
+}
+
 /// The messages `member_id` can see that match `search`, best match first (FTS5's `rank`, which
 /// is bm25), at most `search.limit`.
 /// Visibility is the `message_visible` join, the same as everywhere a member is shown messages:

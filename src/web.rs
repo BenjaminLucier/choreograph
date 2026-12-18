@@ -18,6 +18,7 @@
 //! reaches it through [`stream`]: a snapshot first, then each event as it happens. A member's
 //! token is never part of either.
 
+mod api;
 mod assets;
 mod overview;
 mod stream;
@@ -67,7 +68,8 @@ fn loopback_host(host: &str) -> bool {
             .is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
-/// The console's routes, behind the loopback rule: `/api/events`, the files in `web/dist`, and
+/// The console's routes, behind the loopback rule: `/api/events`, `/api/messages/{id}`,
+/// `/api/threads/{id}`, the files in `web/dist`, and
 /// `index.html` for any other page path, so a reload on `/members/m_7c2k3d` works.
 pub(crate) fn routes(app: Arc<AppState>, streams: CancellationToken) -> Router {
     let events = get(move |State(app): State<Arc<AppState>>| {
@@ -77,6 +79,8 @@ pub(crate) fn routes(app: Arc<AppState>, streams: CancellationToken) -> Router {
     guarded(
         Router::new()
             .route("/api/events", events)
+            .route("/api/messages/{id}", get(api::message))
+            .route("/api/threads/{id}", get(api::thread))
             // Nothing else under `/api/` yet: a 404, never the page.
             .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
             .fallback(assets::serve)

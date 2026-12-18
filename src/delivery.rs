@@ -39,6 +39,8 @@ pub(crate) struct Inbox {
 
 /// How far a message got with one recipient (spec section 5), furthest last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ReceiptState"))]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum State {
     /// Stored and visible to them.
@@ -53,13 +55,16 @@ pub(crate) enum State {
 
 /// What became of a message for one recipient: the furthest state it reached, and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct Receipt {
     pub(crate) member: Author,
     pub(crate) state: State,
     /// The emoji they acknowledged with, if any; kept once they have replied too.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub(crate) emoji: Option<String>,
     /// When the message reached that state.
+    #[cfg_attr(test, ts(type = "string"))]
     pub(crate) at: Timestamp,
 }
 
@@ -69,6 +74,17 @@ pub(crate) struct Receipt {
 pub(crate) async fn receipts(
     conn: &mut SqliteConnection,
     author_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, Vec<Receipt>>> {
+    receipts_of(conn, Some(author_id), ids).await
+}
+
+/// The same receipts, for the operator console, which sees every message: with no author given,
+/// the messages among `ids` whoever wrote them. The rule for how far a message got is this
+/// function's alone, so the console and an author's `read` can't disagree.
+pub(crate) async fn receipts_of(
+    conn: &mut SqliteConnection,
+    author_id: Option<&str>,
     ids: &[String],
 ) -> Result<HashMap<String, Vec<Receipt>>> {
     let ids_json = serde_json::to_string(ids).context("writing the ids")?;
@@ -84,7 +100,7 @@ pub(crate) async fn receipts(
            from "message" m
            join "delivery" d on d."message_seq" = m."seq"
            left join "member" r on r."id" = d."member_id"
-           where m."author_id" = $1 and m."id" in (select "value" from json_each($2))
+           where ($1 is null or m."author_id" = $1) and m."id" in (select "value" from json_each($2))
            order by m."id", d."member_id""#,
         author_id,
         ids_json
@@ -111,6 +127,51 @@ pub(crate) async fn receipts(
             state,
             emoji: row.emoji,
             at: at.into(),
+        });
+    }
+    Ok(by_message)
+}
+
+/// One member's acknowledgement of a message, as the operator console shows it inline.
+#[cfg(feature = "web")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct Acknowledgement {
+    pub(crate) member: Author,
+    /// The emoji they gave, if any. A reply acknowledges what it answers with none.
+    pub(crate) emoji: Option<String>,
+    #[cfg_attr(test, ts(type = "string"))]
+    pub(crate) at: Timestamp,
+}
+
+/// Who acknowledged each message of the thread `thread_id`, by message id: in the order they did.
+#[cfg(feature = "web")]
+pub(crate) async fn thread_acknowledgements(
+    conn: &mut SqliteConnection,
+    thread_id: &str,
+) -> Result<HashMap<String, Vec<Acknowledgement>>> {
+    let rows = sqlx::query!(
+        r#"select m."id", d."member_id", r."name",
+                  d."acknowledged_at" as "acknowledged_at!: jiff_sqlx::Timestamp", d."emoji"
+           from "delivery" d
+           join "message" m on m."seq" = d."message_seq"
+           left join "member" r on r."id" = d."member_id"
+           where m."thread_id" = $1 and d."acknowledged_at" is not null
+           order by m."seq", unixepoch(d."acknowledged_at", 'subsec'), d."member_id""#,
+        thread_id
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the acknowledgements")?;
+    let mut by_message: HashMap<String, Vec<Acknowledgement>> = HashMap::new();
+    for row in rows {
+        by_message.entry(row.id).or_default().push(Acknowledgement {
+            member: Author {
+                id: row.member_id,
+                name: row.name,
+            },
+            emoji: row.emoji,
+            at: row.acknowledged_at.into(),
         });
     }
     Ok(by_message)
