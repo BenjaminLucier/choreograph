@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"message\" (\"id\", \"author_id\", \"short\", \"full\", \"full_chars\", \"sent_at\")\n               values ($1, $2, $3, $4, $5, $6)\n               returning \"seq\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "seq",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fcbfcad2327257c085c3dcf0f085210f7b833e5a100b48bda94cee6b6bcef33c"
+}

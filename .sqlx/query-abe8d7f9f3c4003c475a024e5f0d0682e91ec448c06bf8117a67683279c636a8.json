@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"message\" (\"id\", \"author_id\", \"short\", \"sent_at\")\n               values ('msg_0000000000', 'm_aaaaaa', 's', $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "abe8d7f9f3c4003c475a024e5f0d0682e91ec448c06bf8117a67683279c636a8"
+}

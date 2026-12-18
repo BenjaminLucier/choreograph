@@ -69,8 +69,9 @@ Settings come from the file, then `CHOREOGRAPHY_*` environment variables, then f
 ## Status
 
 choreography is early. Today it runs a server with a health route, its configuration, the members
-who may use it, and an MCP endpoint with `board`, `profile` and `status`; messages are still to
-come, released one step at a time as 0.0.x. The design is in [docs/spec.md](docs/spec.md) and
+who may use it, and an MCP endpoint with `board`, `profile`, `status`, `send` and `read`: public
+messages with tags, which members follow; private messages and replies are still to come, released
+one step at a time as 0.0.x. The design is in [docs/spec.md](docs/spec.md) and
 the order of work in [docs/plan.md](docs/plan.md).
 
 ## Contributing

@@ -15,6 +15,11 @@ const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 const ID_PREFIX: &str = "m_";
 /// The characters after the prefix: 30 bits, about a billion ids.
 const ID_CHARS: usize = 6;
+/// The prefix that says a string is a message's id.
+const MESSAGE_PREFIX: &str = "msg_";
+/// The characters after the prefix: 50 bits. The id only names a message; its order is the
+/// database's `seq`, so nothing about the id has to increase.
+const MESSAGE_CHARS: usize = 10;
 /// The prefix that says a string is a token, so a leaked one is recognisable.
 const TOKEN_PREFIX: &str = "chg_";
 /// 256 bits.
@@ -63,6 +68,18 @@ pub(crate) fn new_id() -> Result<String> {
     Ok(format!("{ID_PREFIX}{}", &base32(&bytes)[..ID_CHARS]))
 }
 
+/// A new message id, such as `msg_7c2k3d9x4f`. Nothing makes it unique: the caller retries when the
+/// database says it is taken.
+pub(crate) fn new_message_id() -> Result<String> {
+    // Seven bytes are 56 bits, which is eleven characters; the first ten are 50 of them.
+    let mut bytes = [0_u8; 7];
+    getrandom::fill(&mut bytes).context("reading random bytes")?;
+    Ok(format!(
+        "{MESSAGE_PREFIX}{}",
+        &base32(&bytes)[..MESSAGE_CHARS]
+    ))
+}
+
 /// Crockford's base32 of `bytes`, lowercase, without padding.
 fn base32(bytes: &[u8]) -> String {
     let mut text = String::with_capacity((bytes.len() * 8).div_ceil(5));
@@ -84,7 +101,7 @@ fn base32(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALPHABET, ID_CHARS, Token, base32, new_id};
+    use super::{ALPHABET, ID_CHARS, Token, base32, new_id, new_message_id};
 
     /// Whether `text` has the shape of a public id: `m_` and six characters of the alphabet.
     fn is_id(text: &str) -> bool {
@@ -118,6 +135,16 @@ mod tests {
             "",
         ] {
             assert!(!is_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_message_id_is_msg_and_ten_lowercase_base32_characters() {
+        for _ in 0..200 {
+            let id = new_message_id().unwrap();
+            let rest = id.strip_prefix("msg_").unwrap();
+            assert_eq!(rest.len(), 10, "{id}");
+            assert!(rest.bytes().all(|byte| ALPHABET.contains(&byte)), "{id}");
         }
     }
 

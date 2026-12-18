@@ -1,0 +1,105 @@
+{
+  "db_name": "SQLite",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"seq\" > $2 and m.\"author_id\" <> $1\n             and exists (select 1 from \"message_tag\" t\n                         join \"member_follow\" f on f.\"tag\" = t.\"tag\"\n                         where t.\"message_seq\" = m.\"seq\" and f.\"member_id\" = $1)\n           order by m.\"seq\" limit $3",
+  "describe": {
+    "columns": [
+      {
+        "name": "seq",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "name": "id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "author_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "author_id"
+          }
+        }
+      },
+      {
+        "name": "author_name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "short",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "short"
+          }
+        }
+      },
+      {
+        "name": "full_chars",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "full_chars"
+          }
+        }
+      },
+      {
+        "name": "sent_at",
+        "ordinal": 6,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "sent_at"
+          }
+        }
+      },
+      {
+        "name": "tags!: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "fedb9f020c2394a2448ca92755a7dfdc9fa1032627f75258d7cacc6e74a2c6ce"
+}

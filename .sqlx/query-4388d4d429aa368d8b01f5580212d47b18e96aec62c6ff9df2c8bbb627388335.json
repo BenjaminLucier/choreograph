@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "update \"member\" set \"following_cursor\" = $2 where \"id\" = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4388d4d429aa368d8b01f5580212d47b18e96aec62c6ff9df2c8bbb627388335"
+}

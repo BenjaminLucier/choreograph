@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"id\", \"full\" as \"full!\" from \"message\"\n           where \"full\" is not null and \"id\" in (select \"value\" from json_each($1))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "full!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "full"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "97a50d2522516ab5da0d39f5c11a6f638e4712b304434087ea7663890609b3c0"
+}

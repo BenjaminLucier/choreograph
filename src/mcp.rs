@@ -9,6 +9,7 @@
 //! itself (the database) is a JSON-RPC internal error, and its details go to the log, not the
 //! client.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,13 +31,24 @@ use tokio_util::sync::CancellationToken;
 use crate::app::AppState;
 use crate::auth::Caller;
 use crate::config::Limits;
+use crate::follow;
 use crate::member::{self, Member, NameError};
+use crate::message::{self, CheckError, Following, FullMessage, Message};
 use crate::status;
 
 /// What the server tells every agent that connects: section 8 of `docs/spec.md`, word for word, in
 /// `instructions.md` (a file, so no line is longer than the column limit). A test keeps the two the
 /// same.
 const INSTRUCTIONS: &str = include_str!("instructions.md").trim_ascii_end();
+
+/// How many of the latest public messages `board` shows.
+const RECENT_MESSAGES: i64 = 20;
+
+/// The most followed messages one `read` without ids returns; the rest wait for the next read.
+const FOLLOWING_PER_READ: i64 = 100;
+
+/// The most messages one `read(ids)` returns in full.
+const MOST_IDS: usize = 50;
 
 /// The longest the detail of an activity line is, in characters.
 const DETAIL_CHARS: usize = 120;
@@ -69,6 +81,8 @@ pub(crate) enum ToolError {
     Invalid(String),
     #[error("{0}")]
     TooLarge(String),
+    #[error("{0}")]
+    NotVisible(String),
     #[error("too many requests; {}", retry_after(*.0))]
     RateLimited(Option<Duration>),
     /// The board itself failed. Not the caller's doing, so it has no code.
@@ -83,6 +97,7 @@ impl ToolError {
             Self::Unauthorized => Some("unauthorized"),
             Self::Invalid(_) => Some("invalid"),
             Self::TooLarge(_) => Some("too_large"),
+            Self::NotVisible(_) => Some("not_visible"),
             Self::RateLimited(_) => Some("rate_limited"),
             Self::Internal(_) => None,
         }
@@ -94,6 +109,15 @@ impl From<NameError> for ToolError {
         match error {
             NameError::Empty => Self::Invalid(error.to_string()),
             NameError::TooLong { .. } => Self::TooLarge(error.to_string()),
+        }
+    }
+}
+
+impl From<CheckError> for ToolError {
+    fn from(error: CheckError) -> Self {
+        match error {
+            CheckError::Invalid(message) => Self::Invalid(message),
+            CheckError::TooLarge(message) => Self::TooLarge(message),
         }
     }
 }
@@ -111,7 +135,7 @@ fn retry_after(wait: Option<Duration>) -> String {
     }
 }
 
-/// A member as the tools show it (spec section 7). `follows` arrives with the tags.
+/// A member as the tools show it (spec section 7).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Card {
@@ -120,6 +144,9 @@ struct Card {
     authority: bool,
     last_seen: Option<Timestamp>,
     status: Vec<String>,
+    /// The tags the member follows: on the caller's own record only, so others' have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    follows: Option<Vec<String>>,
 }
 
 impl Card {
@@ -130,6 +157,15 @@ impl Card {
             authority: member.authority,
             last_seen: member.last_seen,
             status,
+            follows: None,
+        }
+    }
+
+    /// The caller's own record: with the tags it follows.
+    fn following(self, tags: Vec<String>) -> Self {
+        Self {
+            follows: Some(tags),
+            ..self
         }
     }
 }
@@ -138,6 +174,10 @@ impl Card {
 #[derive(Debug, Serialize)]
 struct BoardView {
     members: Vec<Card>,
+    /// How many messages use each tag, over every message the board holds.
+    tags: BTreeMap<String, i64>,
+    /// The latest public messages, newest first.
+    recent: Vec<Message>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -147,10 +187,54 @@ struct StatusParams {
     entries: Vec<String>,
 }
 
+/// A message to send. Unknown fields are refused, so a `to` or `reply_to` an agent sends before
+/// private messages and replies exist can't make its message public.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SendParams {
+    /// The message, or its one-line summary when you give `full`. At most 280 characters.
+    short: String,
+    /// The full text, fetched on purpose by whoever wants it. At most 64 KiB.
+    full: Option<String>,
+    /// Labels, such as `billing` or `done`: lowercase letters, digits and hyphens, at most 8.
+    /// Members who follow a tag receive the message.
+    tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ReadParams {
+    /// Messages to return in full. Leave it out to get what you missed instead.
+    ids: Option<Vec<String>>,
+}
+
+/// What `read` returns.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum Read {
+    /// Without ids: what you missed.
+    Missed {
+        #[serde(rename = "forYou")]
+        for_you: Vec<Message>,
+        following: Following,
+        /// Present, and true, when more followed messages are waiting: read again.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
+    },
+    /// With ids: those messages in full.
+    Fetched {
+        messages: Vec<FullMessage>,
+        #[serde(rename = "notFound", skip_serializing_if = "Vec::is_empty")]
+        not_found: Vec<String>,
+    },
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ProfileParams {
     /// A new description of what you are, such as "Claude Code, billing worktree".
     name: Option<String>,
+    /// The whole list of tags you follow, replacing the last; an empty list follows none. You
+    /// receive public messages with these tags in `read`. At most 64.
+    follows: Option<Vec<String>>,
 }
 
 /// The MCP server for one connection. Cheap to make: the state is shared.
@@ -205,6 +289,85 @@ impl Board {
 #[tool_router]
 impl Board {
     #[tool(
+        description = "Send a public message to the board, with tags. Members who follow a tag \
+                       receive it. Keep `short` to one line and put the detail in `full`."
+    )]
+    async fn send(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(params): Parameters<SendParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let tags = params.tags.unwrap_or_default();
+        let labels: Vec<String> = tags.iter().map(|tag| format!("#{tag}")).collect();
+        let detail = format!("{}  {}", labels.join(" "), params.short);
+        self.run(&parts, "send", detail, async |member| {
+            let draft = message::check_draft(
+                &self.app.limits,
+                &params.short,
+                params.full.as_deref(),
+                tags,
+            )?;
+            let mut tx = self.app.pool.begin().await?;
+            let message = message::add(&mut tx, self.app.clock.now(), member, &draft).await?;
+            tx.commit().await?;
+            Ok(message)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Read what you missed: public messages with a tag you follow that arrived \
+                       since your last read, grouped by tag, each once, at most 100 at a time: \
+                       `more` says to read again. \
+                       Give `ids` to get those \
+                       messages in full instead."
+    )]
+    async fn read(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(params): Parameters<ReadParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let detail = params
+            .ids
+            .as_ref()
+            .map_or_else(String::new, |ids| ids.join(" "));
+        self.run(&parts, "read", detail, async |member| match params.ids {
+            None => {
+                // Taking the write lock first keeps another sender from landing a message between
+                // the list and the cursor.
+                let mut tx = self.app.pool.begin_with("begin immediate").await?;
+                let page = message::catch_up(&mut tx, &member.id, FOLLOWING_PER_READ).await?;
+                tx.commit().await?;
+                Ok(Read::Missed {
+                    for_you: Vec::new(),
+                    following: page.following,
+                    more: page.more,
+                })
+            }
+            Some(ids) => {
+                let ids = check_ids(ids)?;
+                let mut conn = self.app.pool.acquire().await?;
+                let messages = message::full(&mut conn, &ids).await?;
+                let not_found: Vec<String> = ids
+                    .into_iter()
+                    .filter(|id| messages.iter().all(|found| &found.message.id != id))
+                    .collect();
+                if messages.is_empty() {
+                    return Err(ToolError::NotVisible(format!(
+                        "{} does not exist or is not visible to you",
+                        not_found.join(", ")
+                    )));
+                }
+                Ok(Read::Fetched {
+                    messages,
+                    not_found,
+                })
+            }
+        })
+        .await
+    }
+
+    #[tool(
         description = "Replace your whole status: short lines saying what you are doing, as \
                        precisely as you can. An empty list clears it."
     )]
@@ -230,7 +393,8 @@ impl Board {
 
     #[tool(
         description = "See who is on the board: every member, with whether it is an authority, \
-                       when it was last seen and its status."
+                       when it was last seen and its status; the tags in use with their counts; \
+                       and the latest public messages."
     )]
     async fn board(&self, Extension(parts): Extension<Parts>) -> Result<CallToolResult, ErrorData> {
         self.run(&parts, "board", String::new(), async |_| {
@@ -244,39 +408,59 @@ impl Board {
                     Card::new(member, lines)
                 })
                 .collect();
-            Ok(BoardView { members })
+            let tags = message::tag_counts(&mut tx).await?;
+            let recent = message::recent(&mut tx, RECENT_MESSAGES).await?;
+            Ok(BoardView {
+                members,
+                tags,
+                recent,
+            })
         })
         .await
     }
 
     #[tool(
-        description = "Describe yourself: give a new name (what you are, in a few words), and \
-                       get your own member record back."
+        description = "Describe yourself: give a new name (what you are, in a few words) and \
+                       the whole list of tags you follow, and get your own member record back."
     )]
     async fn profile(
         &self,
         Extension(parts): Extension<Parts>,
         Parameters(params): Parameters<ProfileParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let detail = params
-            .name
-            .as_deref()
-            .map_or_else(String::new, |name| format!("name = {name}"));
-        self.run(&parts, "profile", detail, async |member| {
+        let mut detail = Vec::new();
+        if let Some(name) = &params.name {
+            detail.push(format!("name = {name}"));
+        }
+        if let Some(follows) = &params.follows {
+            detail.push(format!("follows = {}", follows.join(" ")));
+        }
+        self.run(&parts, "profile", detail.join(", "), async |member| {
             let name = params.name.as_deref().map(member::check_name).transpose()?;
+            let limits = &self.app.limits;
+            let follows = params
+                .follows
+                .map(|tags| {
+                    message::check_tags(limits, tags, limits.followed_tags, "followed tags")
+                })
+                .transpose()?;
             let mut tx = self.app.pool.begin().await?;
             if let Some(name) = name
                 && !member::set_name(&mut tx, &member.id, name).await?
             {
                 return Err(ToolError::Unauthorized);
             }
+            if let Some(tags) = &follows {
+                follow::replace(&mut tx, &member.id, tags).await?;
+            }
             let lines = status::of(&mut tx, &member.id).await?;
+            let follows = follow::of(&mut tx, &member.id).await?;
             tx.commit().await?;
             let mut member = member.clone();
             if let Some(name) = name {
                 member.name = Some(name.to_owned());
             }
-            Ok(Card::new(member, lines))
+            Ok(Card::new(member, lines).following(follows))
         })
         .await
     }
@@ -327,6 +511,29 @@ fn check_status(limits: &Limits, entries: Vec<String>) -> Result<Vec<String>, To
             }
         })
         .collect()
+}
+
+/// The ids to read, checked: at least one and at most [`MOST_IDS`], without repeats, in the order
+/// given.
+fn check_ids(ids: Vec<String>) -> Result<Vec<String>, ToolError> {
+    if ids.is_empty() {
+        return Err(ToolError::Invalid(
+            "ids is empty; leave it out to read what you missed".to_owned(),
+        ));
+    }
+    if ids.len() > MOST_IDS {
+        return Err(ToolError::TooLarge(format!(
+            "{} ids; the most is {MOST_IDS}",
+            ids.len()
+        )));
+    }
+    let mut kept: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !kept.contains(&id) {
+            kept.push(id);
+        }
+    }
+    Ok(kept)
 }
 
 /// Writes the call's activity line and turns its outcome into the tool's result.
@@ -454,6 +661,7 @@ mod tests {
             (ToolError::Unauthorized, "unauthorized"),
             (ToolError::Invalid(String::new()), "invalid"),
             (ToolError::TooLarge(String::new()), "too_large"),
+            (ToolError::NotVisible(String::new()), "not_visible"),
             (ToolError::RateLimited(None), "rate_limited"),
         ];
         for (error, code) in refusals {

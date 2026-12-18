@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"tag\", count(*) as \"count!: i64\" from \"message_tag\" group by \"tag\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "tag",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message_tag",
+            "name": "tag"
+          }
+        }
+      },
+      {
+        "name": "count!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "dd5ca832c3a93b5c178194aaccaedf56adfc7e32beae1f6a873ef7bb1ef20feb"
+}

@@ -119,7 +119,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(remove(&mut conn, &member.id).await.unwrap());
+        assert!(remove(&mut conn, now, &member.id).await.unwrap());
 
         assert!(all(&mut conn).await.unwrap().is_empty());
     }

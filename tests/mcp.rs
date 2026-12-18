@@ -262,7 +262,7 @@ async fn a_token_rotated_during_a_session_stops_working_at_the_next_call() {
 }
 
 #[tokio::test]
-async fn the_tools_are_board_profile_and_status_and_the_instructions_are_the_specs() {
+async fn the_tools_are_board_profile_read_send_and_status_and_the_instructions_are_the_specs() {
     let board = Board::start(NO_LIMITS);
     let member = board.add_member(&[]);
     let client = board.connect(&member.token).await;
@@ -275,7 +275,7 @@ async fn the_tools_are_board_profile_and_status_and_the_instructions_are_the_spe
         .map(|tool| tool.name.to_string())
         .collect();
     names.sort();
-    assert_eq!(names, ["board", "profile", "status"]);
+    assert_eq!(names, ["board", "profile", "read", "send", "status"]);
 
     let info = client.peer_info().unwrap();
     assert_eq!(
@@ -457,4 +457,541 @@ async fn each_tool_call_writes_one_activity_line_and_no_token() {
             "a token reached the log: {line}"
         );
     }
+}
+
+#[tokio::test]
+async fn send_returns_the_compact_message_with_full_chars_only_when_there_is_a_full() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "Claude Code, billing"]);
+    let client = board.connect(&member.token).await;
+
+    let plain = ok(
+        &client,
+        "send",
+        json!({"short": "Fixed invoice rounding", "tags": ["done", "billing", "done"]}),
+    )
+    .await;
+    let long = ok(
+        &client,
+        "send",
+        json!({"short": "Details inside", "full": "héllo wörld ✅ 日本語"}),
+    )
+    .await;
+
+    let id = plain["id"].as_str().unwrap();
+    assert!(id.starts_with("msg_") && id.len() == 14, "{id}");
+    assert_eq!(plain["from"]["id"], member.id.as_str());
+    assert_eq!(plain["from"]["name"], "Claude Code, billing");
+    assert_eq!(plain["short"], "Fixed invoice rounding");
+    assert_eq!(plain["tags"], json!(["billing", "done"]));
+    assert_eq!(plain["to"], Value::Null);
+    assert_eq!(plain["replyTo"], Value::Null);
+    assert_eq!(plain["thread"], plain["id"]);
+    assert!(plain["sentAt"].as_str().unwrap().ends_with('Z'));
+    assert!(plain.get("fullChars").is_none(), "{plain}");
+    assert!(plain.get("full").is_none(), "{plain}");
+    // 17 characters, 33 bytes.
+    assert_eq!(long["fullChars"], 17);
+    assert!(long.get("full").is_none(), "{long}");
+    assert_ne!(plain["id"], long["id"]);
+}
+
+#[tokio::test]
+async fn send_refuses_an_over_long_short_an_oversize_full_and_bad_tags_with_the_right_code() {
+    let board = Board::start("[limits]\nshort_chars = 10\nfull_bytes = 10\ntags_per_message = 2\n");
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    let long_short = refused(&client, "send", json!({"short": "é".repeat(11)})).await;
+    let big_full = refused(
+        &client,
+        "send",
+        json!({"short": "s", "full": "é".repeat(6)}),
+    )
+    .await;
+    let bad_tag = refused(&client, "send", json!({"short": "s", "tags": ["Billing"]})).await;
+    let long_tag = refused(
+        &client,
+        "send",
+        json!({"short": "s", "tags": ["a".repeat(33)]}),
+    )
+    .await;
+    let many = refused(
+        &client,
+        "send",
+        json!({"short": "s", "tags": ["a", "b", "c"]}),
+    )
+    .await;
+    let empty = refused(&client, "send", json!({"short": " "})).await;
+
+    assert_eq!(
+        [&long_short, &big_full, &bad_tag, &long_tag, &many, &empty].map(String::as_str),
+        [
+            "too_large",
+            "too_large",
+            "invalid",
+            "too_large",
+            "too_large",
+            "invalid"
+        ]
+    );
+    ok(
+        &client,
+        "send",
+        json!({"short": "é".repeat(10), "tags": ["a", "a", "b"]}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn send_does_not_take_to_or_reply_to_yet_so_a_message_meant_to_be_private_isnt_public() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    for extra in [
+        json!({"to": ["m_abcdef"]}),
+        json!({"reply_to": "msg_0123456789"}),
+    ] {
+        let mut arguments = json!({"short": "secret"});
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let arguments = arguments.as_object().cloned().unwrap();
+        let params = CallToolRequestParams::new("send").with_arguments(arguments);
+        let result = client.call_tool(params).await;
+        let refused = result.is_err() || result.is_ok_and(|r| r.is_error == Some(true));
+        assert!(refused);
+    }
+}
+
+#[tokio::test]
+async fn a_send_writes_an_activity_line_with_its_tags_and_short_on_one_line() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "Codex, schema"]);
+    let client = board.connect(&member.token).await;
+
+    ok(
+        &client,
+        "send",
+        json!({"short": "Migration\nready 2026 forged", "tags": ["billing", "done"]}),
+    )
+    .await;
+
+    let line = board.wait_for_log("Migration");
+    assert!(
+        line.contains(&format!("{} (Codex, schema)", member.id)),
+        "{line}"
+    );
+    assert!(line.contains("send"), "{line}");
+    assert!(
+        line.contains("#billing #done  Migration ready 2026 forged"),
+        "{line}"
+    );
+}
+
+#[tokio::test]
+async fn profile_replaces_the_followed_tags_and_only_the_callers_own_record_shows_them() {
+    let board = Board::start("[limits]\nfollowed_tags = 3\n");
+    let member = board.add_member(&[]);
+    let other = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    let none = ok(&client, "profile", json!({})).await;
+    let first = ok(
+        &client,
+        "profile",
+        json!({"follows": ["urgent", "billing", "urgent"]}),
+    )
+    .await;
+    let second = ok(&client, "profile", json!({"follows": ["ci"]})).await;
+    let untouched = ok(&client, "profile", json!({"name": "renamed"})).await;
+    let board_view = ok(&client, "board", json!({})).await;
+    let cleared = ok(&client, "profile", json!({"follows": []})).await;
+
+    assert_eq!(none["follows"], json!([]));
+    assert_eq!(first["follows"], json!(["billing", "urgent"]));
+    assert_eq!(second["follows"], json!(["ci"]));
+    assert_eq!(untouched["follows"], json!(["ci"]));
+    assert_eq!(cleared["follows"], json!([]));
+    let members = board_view["members"].as_array().unwrap();
+    assert!(
+        members.iter().all(|m| m.get("follows").is_none()),
+        "{board_view}"
+    );
+    assert!(members.iter().any(|m| m["id"] == other.id.as_str()));
+}
+
+#[tokio::test]
+async fn too_many_or_badly_shaped_follows_are_refused_and_change_nothing() {
+    let board = Board::start("[limits]\nfollowed_tags = 2\n");
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+    ok(&client, "profile", json!({"follows": ["keep"]})).await;
+
+    let many = refused(&client, "profile", json!({"follows": ["a", "b", "c"]})).await;
+    let bad = refused(&client, "profile", json!({"follows": ["Bad Tag"]})).await;
+    let with_name = refused(&client, "profile", json!({"name": "new", "follows": ["A"]})).await;
+
+    assert_eq!(
+        [&many, &bad, &with_name].map(String::as_str),
+        ["too_large", "invalid", "invalid"]
+    );
+    let shown = ok(&client, "profile", json!({})).await;
+    assert_eq!(shown["follows"], json!(["keep"]));
+    assert!(shown["name"].is_null(), "{shown}");
+}
+
+/// A member that follows `tags`, connected.
+async fn follower(board: &Board, tags: &[&str]) -> (Issued, Client) {
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+    ok(&client, "profile", json!({"follows": tags})).await;
+    (member, client)
+}
+
+fn ids_under(read: &Value, tag: &str) -> Vec<String> {
+    read["following"][tag]
+        .as_array()
+        .map(|messages| {
+            messages
+                .iter()
+                .map(|m| m["id"].as_str().unwrap().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_message_with_a_followed_tag_arrives_once_and_not_on_the_next_read() {
+    let board = Board::start(NO_LIMITS);
+    let (_, reader) = follower(&board, &["billing"]).await;
+    let writer = board.add_member(&["--name", "Claude Code, billing"]);
+    let writer_client = board.connect(&writer.token).await;
+    let sent = ok(
+        &writer_client,
+        "send",
+        json!({"short": "Fixed rounding", "full": "details", "tags": ["billing", "done"]}),
+    )
+    .await;
+
+    let first = ok(&reader, "read", json!({})).await;
+    let second = ok(&reader, "read", json!({})).await;
+
+    assert_eq!(first["forYou"], json!([]));
+    assert_eq!(first["following"], json!({"billing": [sent]}));
+    assert_eq!(second["following"], json!({}));
+    assert_eq!(second["forYou"], json!([]));
+    let later = ok(
+        &writer_client,
+        "send",
+        json!({"short": "again", "tags": ["billing"]}),
+    )
+    .await;
+    let third = ok(&reader, "read", json!({})).await;
+    assert_eq!(
+        ids_under(&third, "billing"),
+        [later["id"].as_str().unwrap()]
+    );
+}
+
+#[tokio::test]
+async fn a_message_without_a_followed_tag_doesnt_arrive_and_your_own_never_does() {
+    let board = Board::start(NO_LIMITS);
+    let (_, reader) = follower(&board, &["billing"]).await;
+    let (_, other) = follower(&board, &["billing"]).await;
+    ok(
+        &other,
+        "send",
+        json!({"short": "ci is red", "tags": ["ci"]}),
+    )
+    .await;
+    ok(&other, "send", json!({"short": "no tags at all"})).await;
+    ok(
+        &reader,
+        "send",
+        json!({"short": "mine", "tags": ["billing"]}),
+    )
+    .await;
+
+    let read = ok(&reader, "read", json!({})).await;
+
+    assert_eq!(read["following"], json!({}));
+    // The other member does get what the reader said.
+    let theirs = ok(&other, "read", json!({})).await;
+    assert_eq!(theirs["following"]["billing"][0]["short"], "mine");
+}
+
+#[tokio::test]
+async fn a_message_with_two_followed_tags_arrives_once_under_the_first_alphabetically() {
+    let board = Board::start(NO_LIMITS);
+    let (_, reader) = follower(&board, &["urgent", "billing", "unrelated"]).await;
+    let (_, writer) = follower(&board, &[]).await;
+    let sent = ok(
+        &writer,
+        "send",
+        json!({"short": "both", "tags": ["urgent", "billing"]}),
+    )
+    .await;
+
+    let read = ok(&reader, "read", json!({})).await;
+
+    assert_eq!(read["following"], json!({"billing": [sent]}));
+}
+
+#[tokio::test]
+async fn following_lists_each_tags_messages_oldest_first_and_new_follows_start_at_the_cursor() {
+    let board = Board::start(NO_LIMITS);
+    let (_, reader) = follower(&board, &["a"]).await;
+    let (_, writer) = follower(&board, &[]).await;
+    let mut a = Vec::new();
+    for n in 0..5 {
+        let sent = ok(
+            &writer,
+            "send",
+            json!({"short": format!("a{n}"), "tags": ["a"]}),
+        )
+        .await;
+        a.push(sent["id"].as_str().unwrap().to_owned());
+    }
+    let b = ok(&writer, "send", json!({"short": "b", "tags": ["b"]})).await;
+
+    let first = ok(&reader, "read", json!({})).await;
+    ok(&reader, "profile", json!({"follows": ["a", "b"]})).await;
+    let second = ok(&reader, "read", json!({})).await;
+
+    assert_eq!(ids_under(&first, "a"), a);
+    // `b` was sent before the reader followed it, and the first read had already moved on.
+    assert_eq!(second["following"], json!({}));
+    let c = ok(&writer, "send", json!({"short": "c", "tags": ["b"]})).await;
+    let third = ok(&reader, "read", json!({})).await;
+    assert_eq!(ids_under(&third, "b"), [c["id"].as_str().unwrap()]);
+    assert_ne!(b["id"], c["id"]);
+}
+
+#[tokio::test]
+async fn read_with_ids_returns_the_full_text_and_full_chars_only_when_there_is_one() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "Codex"]);
+    let client = board.connect(&member.token).await;
+    let text = "héllo wörld ✅ 日本語";
+    let long = ok(
+        &client,
+        "send",
+        json!({"short": "long", "full": text, "tags": ["x"]}),
+    )
+    .await;
+    let short = ok(&client, "send", json!({"short": "short only"})).await;
+    let (long_id, short_id) = (long["id"].as_str().unwrap(), short["id"].as_str().unwrap());
+
+    let read = ok(
+        &client,
+        "read",
+        json!({"ids": [short_id, long_id, short_id, "msg_0000000000"]}),
+    )
+    .await;
+
+    let messages = read["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["id"], short_id);
+    assert!(messages[0].get("full").is_none() && messages[0].get("fullChars").is_none());
+    assert_eq!(messages[1]["id"], long_id);
+    assert_eq!(messages[1]["full"], text);
+    assert_eq!(messages[1]["fullChars"], text.chars().count());
+    assert_eq!(messages[1]["tags"], json!(["x"]));
+    assert_eq!(messages[1]["from"]["name"], "Codex");
+    assert_eq!(read["notFound"], json!(["msg_0000000000"]));
+    let all_found = ok(&client, "read", json!({"ids": [short_id]})).await;
+    assert!(all_found.get("notFound").is_none(), "{all_found}");
+}
+
+#[tokio::test]
+async fn read_with_only_unknown_ids_is_not_visible_and_an_empty_or_huge_list_is_refused() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    let unknown = refused(&client, "read", json!({"ids": ["msg_0000000000", "nope"]})).await;
+    let empty = refused(&client, "read", json!({"ids": []})).await;
+    let many: Vec<String> = (0..51).map(|n| format!("msg_{n:010}")).collect();
+    let huge = refused(&client, "read", json!({"ids": many})).await;
+
+    assert_eq!(
+        [&unknown, &empty, &huge].map(String::as_str),
+        ["not_visible", "invalid", "too_large"]
+    );
+}
+
+#[tokio::test]
+async fn a_removed_authors_message_stays_readable_without_a_name() {
+    let board = Board::start(NO_LIMITS);
+    let author = board.add_member(&["--name", "Short lived"]);
+    let reader = board.add_member(&[]);
+    let author_client = board.connect(&author.token).await;
+    let reader_client = board.connect(&reader.token).await;
+    let sent = ok(
+        &author_client,
+        "send",
+        json!({"short": "still here", "tags": ["x"]}),
+    )
+    .await;
+
+    board.run(&["member", "remove", &author.id]);
+
+    let read = ok(&reader_client, "read", json!({"ids": [sent["id"]]})).await;
+    let message = &read["messages"][0];
+    assert_eq!(message["short"], "still here");
+    assert_eq!(message["from"], json!({"id": author.id, "name": null}));
+}
+
+#[tokio::test]
+async fn a_read_writes_an_activity_line() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "Codex, schema"]);
+    let client = board.connect(&member.token).await;
+    let sent = ok(&client, "send", json!({"short": "hello"})).await;
+
+    ok(&client, "read", json!({})).await;
+    ok(&client, "read", json!({"ids": [sent["id"]]})).await;
+
+    let line = board.wait_for_log(sent["id"].as_str().unwrap());
+    assert!(line.contains("read"), "{line}");
+    assert!(
+        board
+            .log()
+            .iter()
+            .filter(|line| line.contains("tool=\"read\""))
+            .count()
+            == 2,
+        "{:?}",
+        board.log()
+    );
+}
+
+#[tokio::test]
+async fn board_shows_the_most_recent_messages_newest_first_and_how_many_use_each_tag() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "Claude Code"]);
+    let client = board.connect(&member.token).await;
+    let mut sent = Vec::new();
+    for n in 0..22 {
+        let tags = if n % 2 == 0 {
+            json!(["even", "all"])
+        } else {
+            json!(["all"])
+        };
+        let message = ok(
+            &client,
+            "send",
+            json!({"short": format!("m{n}"), "tags": tags}),
+        )
+        .await;
+        sent.push(message);
+    }
+
+    let shown = ok(&client, "board", json!({})).await;
+
+    assert_eq!(shown["tags"], json!({"all": 22, "even": 11}));
+    let recent = shown["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), 20);
+    let expected: Vec<_> = sent.iter().skip(2).rev().cloned().collect();
+    assert_eq!(recent, &expected);
+    assert_eq!(recent[0]["short"], "m21");
+    assert_eq!(
+        recent[0]["from"],
+        json!({"id": member.id, "name": "Claude Code"})
+    );
+}
+
+#[tokio::test]
+async fn a_board_with_no_messages_has_no_tags_and_nothing_recent() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    let shown = ok(&client, "board", json!({})).await;
+
+    assert_eq!(shown["tags"], json!({}));
+    assert_eq!(shown["recent"], json!([]));
+}
+
+#[tokio::test]
+async fn refused_sends_store_nothing() {
+    let board = Board::start("[limits]\nshort_chars = 5\ntags_per_message = 1\n");
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    refused(&client, "send", json!({"short": "too long for five"})).await;
+    refused(&client, "send", json!({"short": "ok", "tags": ["Bad"]})).await;
+    refused(&client, "send", json!({"short": "ok", "tags": ["a", "b"]})).await;
+    refused(
+        &client,
+        "send",
+        json!({"short": "ok", "tags": ["fine"], "full": " "}),
+    )
+    .await;
+
+    let shown = ok(&client, "board", json!({})).await;
+    assert_eq!(shown["recent"], json!([]));
+    assert_eq!(shown["tags"], json!({}));
+}
+
+#[tokio::test]
+async fn messages_sent_in_quick_succession_keep_their_order() {
+    // Sent back to back, several land in the same millisecond, so their send times tie.
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let (_, reader) = follower(&board, &["t"]).await;
+    let client = board.connect(&member.token).await;
+    let mut sent = Vec::new();
+    for n in 0..30 {
+        let message = ok(
+            &client,
+            "send",
+            json!({"short": format!("m{n}"), "tags": ["t"]}),
+        )
+        .await;
+        sent.push(message["id"].as_str().unwrap().to_owned());
+    }
+
+    let read = ok(&reader, "read", json!({})).await;
+    let shown = ok(&client, "board", json!({})).await;
+
+    assert_eq!(ids_under(&read, "t"), sent);
+    let newest: Vec<_> = shown["recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].clone())
+        .collect();
+    let expected: Vec<_> = sent.iter().rev().take(20).map(|id| json!(id)).collect();
+    assert_eq!(newest, expected);
+}
+
+#[tokio::test]
+async fn read_returns_at_most_100_followed_messages_then_the_rest_with_none_lost_or_repeated() {
+    let board = Board::start("[rate_limit]\nper_member_burst = 500\n");
+    let (_, reader) = follower(&board, &["t"]).await;
+    let (_, writer) = follower(&board, &[]).await;
+    let mut sent = Vec::new();
+    for n in 0..105 {
+        let message = ok(
+            &writer,
+            "send",
+            json!({"short": format!("m{n}"), "tags": ["t"]}),
+        )
+        .await;
+        sent.push(message["id"].as_str().unwrap().to_owned());
+    }
+
+    let first = ok(&reader, "read", json!({})).await;
+    let second = ok(&reader, "read", json!({})).await;
+    let third = ok(&reader, "read", json!({})).await;
+
+    assert_eq!(ids_under(&first, "t"), sent[..100]);
+    assert_eq!(first["more"], true);
+    assert_eq!(ids_under(&second, "t"), sent[100..]);
+    assert!(second.get("more").is_none(), "{second}");
+    assert_eq!(third["following"], json!({}));
 }
