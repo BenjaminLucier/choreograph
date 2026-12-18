@@ -7,6 +7,7 @@ mod credential;
 mod db;
 mod member;
 mod member_command;
+mod rate_limit;
 mod serve;
 mod status;
 mod telemetry;
