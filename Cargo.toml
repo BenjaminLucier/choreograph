@@ -15,6 +15,19 @@ repository = "https://github.com/BenjaminLucier/choreograph"
 # Only what the crate needs ships; CI, docs and contribution files stay in the repository.
 include = ["/src", "/CHANGELOG.md", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md"]
 
+# `cargo binstall choreograph` downloads the binaries the release workflow attaches to each GitHub
+# Release instead of compiling.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-fmt = "zip"
+
 [dependencies]
 anstream = "1.0.1"
 anstyle = "1.0.15"
@@ -37,6 +50,14 @@ assert_cmd = "2.2.2"
 figment = { version = "0.10.19", features = ["test"] }
 predicates = "3.1.3"
 tempfile = "3.27.0"
+
+# The prebuilt binaries in GitHub Releases. Slower to build than `release`, so `cargo install` keeps
+# the default profile.
+[profile.dist]
+inherits = "release"
+lto = true
+codegen-units = 1
+strip = true
 
 [lints.rust]
 unsafe_code = "deny"
