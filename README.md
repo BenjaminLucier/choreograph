@@ -115,6 +115,14 @@ connected. Times read "3 min ago" with the exact time on hover, and a switch sho
 everywhere; a second switch picks light, dark or the system's colours. Both are kept in the
 browser.
 
+Click a message, or move through the feed with `j` and `k` and press `Enter`, to inspect it: its
+full text, tags, recipients, the message it replies to, and a receipt for each member it was for
+(delivered, seen, acknowledged with the emoji, or replied). From there, open its thread to read
+every message in order with the acknowledgements beside them. `Escape` closes the inspector. The
+selection is in the address (`/messages/{id}`, `/threads/{id}`), so a reload or a bookmark keeps
+it, and an open message updates as the board changes. The keys do nothing while you type in a
+field. The same data is at `GET /api/messages/{id}` and `GET /api/threads/{id}`.
+
 The console has no sign-in, so it is only served when `serve` is bound to a loopback address (the
 default), only to requests from this machine, and only under a loopback `Host`. Bound to anything
 else (`--addr 0.0.0.0:4790`), only `/mcp` and `/health` are served. Don't put a reverse proxy on the

@@ -1,9 +1,11 @@
 import Check from "@lucide/solid/icons/check";
 import CornerUpLeft from "@lucide/solid/icons/corner-up-left";
 import Lock from "@lucide/solid/icons/lock";
-import { For, Show } from "solid-js";
+import { useLocation } from "@solidjs/router";
+import { createMemo, For, Show } from "solid-js";
 import type { Message } from "~/api/types.gen";
 import { useConsole } from "~/board/console-context";
+import { messagePath, parseSelection } from "~/board/selection";
 import { cx } from "~/ui/cx";
 import { EmptyState, LoadingLine } from "~/ui/states";
 import { Unreachable } from "./members-pane";
@@ -45,15 +47,25 @@ export function FeedPane() {
 }
 
 function MessageCard(props: { message: Message }) {
-	const { board, nameOf } = useConsole();
+	const { board, nameOf, cursor, setCursor } = useConsole();
+	const location = useLocation();
 	const message = () => props.message;
+	const inspected = createMemo(() => {
+		const selection = parseSelection(location.pathname);
+		return selection.kind === "message" && selection.id === props.message.id;
+	});
 	const acknowledgements = () => Object.entries(board().acknowledgements[message().id] ?? {});
 	return (
 		<li
+			data-message={message().id}
+			data-cursor={cursor() === message().id ? "" : undefined}
+			data-inspected={inspected() ? "" : undefined}
 			data-private={message().to !== null ? "" : undefined}
 			data-reply={message().replyTo !== null ? "" : undefined}
 			class={cx(
-				"rounded-md border border-line bg-surface p-3",
+				"relative rounded-md border border-line bg-surface p-3",
+				"data-cursor:outline-2 data-cursor:outline-offset-1 data-cursor:outline-accent",
+				"data-inspected:border-accent",
 				"data-private:bg-tint data-private:border-line-strong",
 				"data-reply:ml-6 data-reply:border-l-2 data-reply:border-l-accent",
 			)}
@@ -94,7 +106,14 @@ function MessageCard(props: { message: Message }) {
 				<For each={message().tags}>{(tag) => <span class="text-accent">#{tag}</span>}</For>
 			</div>
 			<p class="mt-1.5 text-pretty whitespace-pre-wrap [overflow-wrap:anywhere]">
-				{message().short}
+				<a
+					href={messagePath(message().id)}
+					aria-current={inspected() ? "true" : undefined}
+					class="after:absolute after:inset-0 hover:underline focus-visible:underline"
+					onClick={() => setCursor(message().id)}
+				>
+					{message().short}
+				</a>
 			</p>
 			<Show when={message().fullChars}>
 				{(chars) => (

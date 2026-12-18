@@ -1,4 +1,4 @@
-import type { MemberView, Message, StreamEvent } from "~/api/types.gen";
+import type { MemberView, Message, MessageDetail, StreamEvent } from "~/api/types.gen";
 
 export const ada: MemberView = {
 	id: "m_aaaaaa",
@@ -37,4 +37,13 @@ export function snapshot(
 	overview = { activeMembers: 1, pendingMessages: 2, messagesLastDay: 3 },
 ): StreamEvent {
 	return { type: "snapshot", members, messages, overview };
+}
+
+/** A message as `/api/messages/{id}` sends it. */
+export function detail(
+	id: string,
+	short: string,
+	extra: Partial<MessageDetail> = {},
+): MessageDetail {
+	return { ...message(id, short), full: null, receipts: [], ...extra };
 }
