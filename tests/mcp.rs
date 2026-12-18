@@ -41,7 +41,30 @@ impl Board {
     fn start(config: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("choreography.toml"), config).unwrap();
-        let mut child = choreography(dir.path())
+        let (child, log) = Self::spawn(dir.path());
+        let mut board = Self {
+            dir,
+            child,
+            port: 0,
+            log,
+        };
+        board.port = board.port_it_listens_on();
+        board
+    }
+
+    /// Stops the server and starts another on the same database, with `config` in place of the
+    /// old one. Members and messages stay; clients of the old server are gone.
+    fn restart(&mut self, config: &str) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        std::fs::write(self.dir.path().join("choreography.toml"), config).unwrap();
+        (self.child, self.log) = Self::spawn(self.dir.path());
+        self.port = self.port_it_listens_on();
+    }
+
+    /// `choreography serve` in `dir` on a free port, and what it writes to stdout.
+    fn spawn(dir: &Path) -> (Child, Arc<Mutex<Vec<String>>>) {
+        let mut child = choreography(dir)
             .args(["serve", "--addr", "127.0.0.1:0"])
             .stdout(Stdio::piped())
             .spawn()
@@ -54,14 +77,7 @@ impl Board {
                 reader_log.lock().unwrap().push(line);
             }
         });
-        let mut board = Self {
-            dir,
-            child,
-            port: 0,
-            log,
-        };
-        board.port = board.port_it_listens_on();
-        board
+        (child, log)
     }
 
     /// Waits for the "listening" line and reads the port from it.
@@ -1927,4 +1943,52 @@ async fn a_search_writes_an_activity_line_with_its_query_and_filters() {
     assert!(line.contains("billing"), "{line}");
     assert!(line.contains("#x") && line.contains("limit:3"), "{line}");
     assert!(!line.contains('\n'));
+}
+
+#[tokio::test]
+async fn serve_removes_what_aged_out_but_not_what_is_pending_and_forever_removes_nothing() {
+    let mut board = Board::start(NO_LIMITS);
+    let a = board.add_member(&[]);
+    let b = board.add_member(&[]);
+    let a_client = board.connect(&a.token).await;
+    let b_client = board.connect(&b.token).await;
+    let open = ok(&a_client, "send", json!({"short": "zebra census"})).await;
+    let handled = ok(
+        &a_client,
+        "send",
+        json!({"short": "zebra handled", "to": [b.id]}),
+    )
+    .await;
+    ok(&b_client, "acknowledge", json!({"ids": [handled["id"]]})).await;
+    let pending = ok(
+        &a_client,
+        "send",
+        json!({"short": "zebra waiting", "to": [b.id]}),
+    )
+    .await;
+    // The retention is in seconds, so the messages age out while the server is stopped.
+    std::thread::sleep(Duration::from_millis(1500));
+
+    board.restart("retention = \"forever\"");
+    let b_client = board.connect(&b.token).await;
+    let found = ok(&b_client, "search", json!({"query": "zebra"})).await;
+    assert_eq!(found["messages"].as_array().unwrap().len(), 3);
+    assert!(
+        board.log().iter().all(|line| !line.contains("retention")),
+        "{:?}",
+        board.log()
+    );
+
+    board.restart("retention = \"1s\"");
+    let line = board.wait_for_log("retention removed 2 messages");
+    assert!(line.contains("0 private groups"), "{line}");
+    let b_client = board.connect(&b.token).await;
+    let found = ok(&b_client, "search", json!({"query": "zebra"})).await;
+    assert_eq!(found["messages"], json!([pending]));
+    let missed = ok(&b_client, "read", json!({})).await;
+    assert_eq!(for_you_ids(&missed), [id_of(&pending)]);
+    assert_eq!(
+        refused(&b_client, "read", json!({"ids": [open["id"]]})).await,
+        "not_visible"
+    );
 }
