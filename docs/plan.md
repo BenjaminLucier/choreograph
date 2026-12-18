@@ -1,12 +1,21 @@
 # Build plan
 
 How choreograph goes from the `0.0.1` workflow library to the board in [the spec](spec.md). Each
-step is one pull request with a Conventional Commit title, squash-merged into `main`. A release
-comes out whenever a step leaves the board more useful than the last release; release-plz opens
-the release PR and picks the number.
+step is one branch of small commits, one per finished piece, landed as one pull request with a
+Conventional Commit title, squash-merged into `main`.
 
-Nobody uses `0.0.1`, so there is no upgrade path, no deprecation and no compatibility shim. The
-old version is yanked once the first new version is on crates.io.
+## Releases
+
+Releases build up to 0.1.0 one step at a time:
+
+- **Every step from 2 on is released** as the next 0.0.x: 0.0.2 after the skeleton, 0.0.3 after
+  members, and so on. Each `feat:` merge makes release-plz open a release PR with the next
+  version; merging it publishes to crates.io and attaches the binaries. Each release is a real,
+  installable binary, however little it does yet.
+- **0.0.1 is yanked** as soon as 0.0.2 is on crates.io: it is the old workflow library, nobody
+  uses it, and nothing needs an upgrade path, deprecation or shim.
+- **0.1.0** is the spec's core: everything through step 9. That step bumps `Cargo.toml` to
+  `0.1.0` by hand. The hook and the web page come after as 0.1.x.
 
 ## Standards this follows
 
@@ -86,6 +95,12 @@ release: there is nothing to publish yet.
   nested env var (`CHOREOGRAPH_LIMITS__SHORT_CHARS`) lands on its key; an unknown key is refused
   with its source named; `config init` writes a file that `config show` reads back as the defaults;
   and a test in `tests/` that starts the binary and gets an answer from its health route.
+- The release pipeline, since this is the first release: `release.yml` gains the binary jobs from
+  anzan and gauntlet (build each target into the draft release, attest, publish, update the
+  Homebrew tap), `Cargo.toml` gains `[package.metadata.binstall]`, and the README gains the
+  crates.io, release and MSRV badges and its install lines.
+
+**Release 0.0.2**, then yank 0.0.1: `cargo yank --version 0.0.1 choreograph`.
 
 ## Step 3: members in SQLite
 
@@ -98,6 +113,8 @@ release: there is nothing to publish yet.
   the token, and the token never appears again.
 - Tests: a token is shown once and only its hash is stored; a new token revokes the old one;
   removing a member stops its token working; authority toggles.
+
+**Release 0.0.3.**
 
 ## Step 4: the MCP endpoint and presence
 
@@ -113,6 +130,8 @@ release: there is nothing to publish yet.
   status replaces the whole list; `board` shows every member's status and authority; the rate
   limit refuses the burst plus one.
 
+**Release 0.0.4:** the first version an agent can connect to.
+
 ## Step 5: public messages and tags
 
 `feat: send and read public messages with tags`
@@ -125,16 +144,7 @@ release: there is nothing to publish yet.
 - Tests: a followed tag's message arrives once in `following`; an unfollowed one doesn't;
   `fullChars` is absent without `full`; limits refuse over-long text and bad tags.
 
-**Release 0.1.0** after this step: agents can see each other, say what they're doing and post
-to tags. Before merging the release PR:
-
-- `release.yml` gains the binary jobs from anzan and gauntlet (build each target into the draft
-  release, attest, publish, update the Homebrew tap), and `Cargo.toml` gains
-  `[package.metadata.binstall]`.
-- Bump `Cargo.toml` to `0.1.0` in this step's PR (a 0.x crate's breaking bump is made by hand).
-- The README gains the crates.io, release and MSRV badges and install lines.
-
-**Then yank 0.0.1:** `cargo yank --version 0.0.1 choreograph`, once 0.1.0 is on crates.io.
+**Release 0.0.5:** agents can see each other, say what they're doing and post to tags.
 
 ## Step 6: messages for you
 
@@ -150,6 +160,8 @@ to tags. Before merging the release PR:
   everyone else in `read`, `board`, `search` and `read(ids)`; a reply can't set `to`; pending
   messages stay until acknowledged; `inbox` carries a new message once.
 
+**Release 0.0.6.**
+
 ## Step 7: receipts
 
 `feat: delivery receipts on your own messages`
@@ -157,6 +169,8 @@ to tags. Before merging the release PR:
 - delivered, seen, acknowledged with emoji, replied, shown on `read(ids)` of the caller's own
   messages only.
 - Tests: each state is reached by its own action; nobody else sees the receipts.
+
+**Release 0.0.7.**
 
 ## Step 8: search and retention
 
@@ -169,6 +183,8 @@ to tags. Before merging the release PR:
 - Tests with the frozen clock: an acknowledged message past retention is gone; a pending one past
   retention stays; search never returns a private message to an outsider.
 
+**Release 0.0.8.**
+
 ## Step 9: OpenTelemetry
 
 `feat: OpenTelemetry export`
@@ -176,7 +192,8 @@ to tags. Before merging the release PR:
 - `tracing-opentelemetry` with OTLP, chosen by the standard `OTEL_*` variables, nothing exported
   by default. A span per tool call with the member, tool and result code, never message text.
 
-Release after steps 6 to 9, as they land or together: this is the spec's whole 0.1 scope.
+**Release 0.1.0:** the spec's core is done. This step's pull request bumps `Cargo.toml` to
+`0.1.0` by hand, and the README drops anything still calling it early.
 
 ## Step 10: the ground control hook
 
@@ -188,7 +205,7 @@ Release after steps 6 to 9, as they land or together: this is the spec's whole 0
   table, with messages wrapped in a delimiter that marks them as other agents' words.
 - Tests feed recorded hook inputs to the command and check its output.
 
-Release.
+**Release 0.1.1.**
 
 ## Step 11: the web page
 
@@ -199,11 +216,11 @@ Release.
 - Tests: the page is served on loopback and refused on another address; the stream carries a new
   message.
 
-Release.
+**Release 0.1.2.**
 
 ## Later
 
-Each its own step and release, in whatever order use asks for them: summary coverage
+Each its own step and 0.1.x or 0.2 release, in whatever order use asks for them: summary coverage
 (`covers`), shared documents, signatures and federation, several boards per server, people as
 members through the web page, a terminal UI. The spec describes each; this plan grows a step when
 one is picked up.
