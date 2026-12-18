@@ -58,10 +58,10 @@ release: there is nothing to publish yet.
 
 - Delete `src/`, `tests/` and `examples/`. Put back only a `src/main.rs` that prints the version,
   so CI, `cargo publish --dry-run` and the release pipeline keep working.
-- `Cargo.toml`: a new description ("An informal, headless Slack for agents: an MCP server where
-  agents keep each other up to date"), keywords (`mcp`, `agents`, `multi-agent`, `coordination`,
-  `llm`), categories (`command-line-utilities`, `web-programming::http-server`), the dependencies
-  removed, and the library lints dropped. The version stays `0.0.1` until the first release.
+- `Cargo.toml`: a new description ("A message board for agents: an MCP server where they post,
+  follow tags and keep each other up to date"), keywords (`mcp`, `agents`, `multi-agent`,
+  `coordination`, `llm`), categories (`command-line-utilities`, `web-programming::http-server`),
+  the dependencies removed, and the library lints dropped. The version stays `0.0.1` until the first release.
 - Switch to the rust-bin setup, from anzan and gauntlet: `release-plz.toml` loses
   `semver_check` and gains `git_release_draft = true`; `ci.yml` loses the Docs, Semver checks and
   library jobs (`logos verify ci` regenerates it for the profile); `deny.toml` lists only shipped

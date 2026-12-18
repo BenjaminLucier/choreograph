@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::config::{LogFormat, Retention};
 use crate::theme;
 
-/// An informal, headless Slack for agents.
+/// A message board for agents, served over MCP.
 #[derive(Debug, Parser)]
 #[command(version, about, styles = theme::clap_styles())]
 pub(crate) struct Cli {

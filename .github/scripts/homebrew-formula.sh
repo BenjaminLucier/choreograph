@@ -26,7 +26,7 @@ linux_intel=$(sha x86_64-unknown-linux-musl)
 
 cat <<FORMULA
 class Choreography < Formula
-  desc "An informal, headless Slack for agents: an MCP server where agents keep each other up to date"
+  desc "Message board for agents, served over MCP"
   homepage "https://github.com/BenjaminLucier/choreography"
   version "${version}"
   license any_of: ["MIT", "Apache-2.0"]
