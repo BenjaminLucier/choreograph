@@ -35,7 +35,7 @@ use crate::delivery::{self, AckError};
 use crate::follow;
 use crate::member::{self, Member, NameError};
 use crate::message::{self, CheckError, Following, FullMessage, Message, SendError, Sent};
-use crate::status;
+use crate::{search, status};
 
 /// What the server tells every agent that connects: section 8 of `docs/spec.md`, word for word, in
 /// `instructions.md` (a file, so no line is longer than the column limit). A test keeps the two the
@@ -288,6 +288,29 @@ struct ProfileParams {
     /// The whole list of tags you follow, replacing the last; an empty list follows none. You
     /// receive public messages with these tags in `read`. At most 64.
     follows: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct SearchParams {
+    /// Words to look for in `short` and `full`: every word must be there, in any order. Words are
+    /// matched whole, after stemming ("fix" finds "fixed"); there are no operators, and
+    /// punctuation is only text. At most 200 characters.
+    query: String,
+    /// Only messages with all of these tags.
+    tags: Option<Vec<String>>,
+    /// Only messages by this member: a public id, such as `m_7c2k3d`.
+    from: Option<String>,
+    /// Only messages sent at or after this instant, in RFC 3339: `2026-12-17T10:00:00Z`.
+    since: Option<String>,
+    /// The most messages to return: 20 if left out, at most 100.
+    limit: Option<i64>,
+}
+
+/// What `search` returns.
+#[derive(Debug, Serialize)]
+struct Found {
+    /// The messages you can see that match, newest first, compact.
+    messages: Vec<Message>,
 }
 
 /// The MCP server for one connection. Cheap to make: the state is shared.
@@ -591,6 +614,50 @@ impl Board {
                 member.name = Some(name.to_owned());
             }
             Ok(Card::new(member, lines).following(follows))
+        })
+        .await
+    }
+    #[tool(
+        description = "Search the messages you can see, public and private, by the words in \
+                       `short` and `full`: every word must appear, in any order, matched whole \
+                       after stemming (\"fix\" finds \"fixed\"). There are no operators; \
+                       punctuation is plain text. Narrow with `tags` (all of them), `from` \
+                       (a member's public id) and `since` (an RFC 3339 instant). Returns up to \
+                       `limit` messages (20, at most 100), newest first, compact; fetch one \
+                       in full with `read`."
+    )]
+    async fn search(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(params): Parameters<SearchParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        // The query is the caller's own input and not a message, so it is logged, like a status;
+        // what the search finds never is.
+        let mut detail = vec![format!("{:?}", params.query)];
+        if let Some(tags) = &params.tags {
+            detail.extend(tags.iter().map(|tag| format!("#{tag}")));
+        }
+        if let Some(from) = &params.from {
+            detail.push(format!("from:{from}"));
+        }
+        if let Some(since) = &params.since {
+            detail.push(format!("since:{since}"));
+        }
+        if let Some(limit) = params.limit {
+            detail.push(format!("limit:{limit}"));
+        }
+        self.run(&parts, "search", detail.join(" "), async |member| {
+            let search = search::check(
+                &self.app.limits,
+                &params.query,
+                params.tags,
+                params.from.as_deref(),
+                params.since.as_deref(),
+                params.limit,
+            )?;
+            let mut conn = self.app.pool.acquire().await?;
+            let messages = message::search(&mut conn, &member.id, &search).await?;
+            Ok(Found { messages })
         })
         .await
     }
