@@ -1,0 +1,7 @@
+# One package; the file is here for the build scripts pnpm asks about.
+allowBuilds:
+  # vitest pulls in esbuild, whose postinstall links the platform binary.
+  esbuild: true
+  # Their postinstall only copies agent skills into the project.
+  "@solidjs/web": false
+  solid-js: false

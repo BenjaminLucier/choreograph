@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+/* `dark:` follows the `.dark` class on <html>, set by public/theme.js before the first paint and
+   by the theme switch afterwards, so the operator's choice can override the system's. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Plain and readable: neutral greys and one blue accent. Each colour is a token that Tailwind
+   turns into utilities (`bg-surface`, `text-ink-muted`); the values per scheme are below, so one
+   utility class is right in both without a `dark:` at every use. */
+@theme {
+	--color-*: initial;
+	--color-page: var(--page);
+	--color-surface: var(--surface);
+	--color-ink: var(--ink);
+	--color-ink-muted: var(--ink-muted);
+	--color-ink-faint: var(--ink-faint);
+	--color-line: var(--line);
+	--color-line-strong: var(--line-strong);
+	--color-tint: var(--tint);
+	--color-accent: var(--accent);
+	--color-on-accent: var(--on-accent);
+	--color-warn: var(--warn);
+	--color-scrollbar: color-mix(in srgb, var(--ink) 35%, transparent);
+	--font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+	--font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+	--page: #f6f7f8;
+	--surface: #ffffff;
+	--ink: #16181c;
+	--ink-muted: #4d5560;
+	--ink-faint: #626a76;
+	--line: #e1e4e8;
+	--line-strong: #8a919c;
+	--tint: #eceef1;
+	--accent: #1a62d6;
+	--on-accent: #ffffff;
+	--warn: #8f5200;
+	color-scheme: light;
+}
+
+:root.dark {
+	--page: #0f1114;
+	--surface: #171a1f;
+	--ink: #e8eaed;
+	--ink-muted: #aab0ba;
+	--ink-faint: #8d95a1;
+	--line: #2a2f37;
+	--line-strong: #6b7380;
+	--tint: #20242b;
+	--accent: #6ea8ff;
+	--on-accent: #0f1114;
+	--warn: #e2a24a;
+	color-scheme: dark;
+}
+
+/* Scrollbars: thin, coloured from one token. Every scrolling element takes one of these. */
+@utility scrollbar-subtle {
+	scrollbar-width: thin;
+	scrollbar-gutter: stable both-edges;
+	scrollbar-color: transparent transparent;
+	&:hover,
+	&:focus-within {
+		scrollbar-color: var(--color-scrollbar) transparent;
+	}
+}
+@utility scrollbar-page {
+	scrollbar-width: thin;
+	scrollbar-color: var(--color-scrollbar) transparent;
+	scrollbar-gutter: stable;
+}
+
+/* Below the width where the panes sit side by side the page itself scrolls. */
+@media (width < 64rem) {
+	html {
+		@apply scrollbar-page;
+	}
+}
+
+@layer base {
+	body {
+		@apply bg-page font-sans text-sm text-ink antialiased;
+	}
+	/* Focus rings arrive at once, never transitioned. */
+	:is(input, button, a, summary, [tabindex]):focus-visible {
+		outline: 2px solid var(--color-accent);
+		outline-offset: 2px;
+	}
+}

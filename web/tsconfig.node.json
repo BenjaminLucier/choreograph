@@ -1,0 +1,20 @@
+{
+	// What runs in Node with type stripping: the Vite and Vitest configs. They import with `.ts`, as
+	// Node needs.
+	"extends": "./tsconfig.base.json",
+	"include": [
+		"vite.config.ts",
+		"vitest.config.ts",
+		"vitest.browser.config.ts",
+		"vite-plugins.ts",
+		"tester-frame.ts"
+	],
+	"compilerOptions": {
+		"tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
+		"lib": ["ES2024"],
+		"types": ["node"],
+		"module": "nodenext",
+		"moduleResolution": "nodenext",
+		"allowImportingTsExtensions": true
+	}
+}
