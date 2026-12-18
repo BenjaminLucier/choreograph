@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"tag\" from \"member_follow\" where \"member_id\" = $1 order by \"tag\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "tag",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "member_follow",
+            "name": "tag"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4d661d971d91a3f9e42352701c93e92ba2f20c4d81dfeb8f42316f764fbe307d"
+}

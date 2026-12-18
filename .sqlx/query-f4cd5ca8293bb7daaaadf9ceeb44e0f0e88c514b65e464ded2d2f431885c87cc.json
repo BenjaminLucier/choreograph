@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"member_follow\" (\"member_id\", \"tag\") values ($1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f4cd5ca8293bb7daaaadf9ceeb44e0f0e88c514b65e464ded2d2f431885c87cc"
+}

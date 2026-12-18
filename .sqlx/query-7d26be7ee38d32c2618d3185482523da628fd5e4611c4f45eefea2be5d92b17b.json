@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"message_tag\" (\"message_seq\", \"tag\") values ($1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7d26be7ee38d32c2618d3185482523da628fd5e4611c4f45eefea2be5d92b17b"
+}

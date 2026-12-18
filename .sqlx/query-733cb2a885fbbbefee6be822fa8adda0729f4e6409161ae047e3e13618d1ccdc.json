@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "delete from \"member_follow\" where \"member_id\" = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "733cb2a885fbbbefee6be822fa8adda0729f4e6409161ae047e3e13618d1ccdc"
+}

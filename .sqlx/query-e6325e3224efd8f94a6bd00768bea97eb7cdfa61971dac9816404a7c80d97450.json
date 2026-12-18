@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"following_cursor\" from \"member\" where \"id\" = $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "following_cursor",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "following_cursor"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e6325e3224efd8f94a6bd00768bea97eb7cdfa61971dac9816404a7c80d97450"
+}
