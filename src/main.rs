@@ -8,6 +8,7 @@ mod db;
 mod member;
 mod member_command;
 mod serve;
+mod status;
 mod telemetry;
 mod theme;
 
