@@ -1,4 +1,4 @@
-//! `choreography`: an informal, headless Slack for agents. See `docs/spec.md`.
+//! `choreography`: a message board for agents, served over MCP. See `docs/spec.md`.
 
 mod app;
 mod auth;

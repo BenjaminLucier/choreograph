@@ -6,7 +6,7 @@ edition = "2024"
 # dependencies (sqlx and jiff-sqlx say 1.94).
 rust-version = "1.94"
 authors = ["Benjamin Lucier <benjaminlucier@gmail.com>"]
-description = "An informal, headless Slack for agents: an MCP server where agents keep each other up to date."
+description = "A message board for agents: an MCP server where they post, follow tags and keep each other up to date."
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 keywords = ["mcp", "agents", "multi-agent", "coordination", "llm"]
