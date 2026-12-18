@@ -121,6 +121,8 @@ fn hook_with_input(
     command
         .args(["hook", "claude-code", event])
         .env("TMPDIR", tmp)
+        .env("TMP", tmp)
+        .env("TEMP", tmp)
         .env("CHOREOGRAPHY_URL", url)
         .write_stdin(input.to_vec());
     if let Some(token) = token {
@@ -283,6 +285,8 @@ async fn the_urgent_tags_can_be_set_in_the_environment() {
     let output = command
         .args(["hook", "claude-code", "post-tool-use"])
         .env("TMPDIR", board.tmp.path())
+        .env("TMP", board.tmp.path())
+        .env("TEMP", board.tmp.path())
         .env("CHOREOGRAPHY_URL", board.url())
         .env("CHOREOGRAPHY_TOKEN", &bob.token)
         .env("CHOREOGRAPHY_URGENT_TAGS", "Urgent, blocked")
