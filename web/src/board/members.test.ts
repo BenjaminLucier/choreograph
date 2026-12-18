@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MemberView } from "~/api/types.gen";
-import { byRecentlySeen, isActive } from "./members";
+import { byRecentlySeen, isActive, presenceOf } from "./members";
 
 const member = (id: string, lastSeen: string | null): MemberView => ({
 	id,
@@ -32,5 +32,16 @@ describe("members", () => {
 		expect(isActive(member("m_a00000", "2026-12-17T16:55:30Z"), now)).toBe(true);
 		expect(isActive(member("m_b00000", "2026-12-17T16:54:00Z"), now)).toBe(false);
 		expect(isActive(member("m_c00000", null), now)).toBe(false);
+	});
+
+	it("are active under 5 minutes, recent under an hour, idle after, and never when never seen", () => {
+		const now = Temporal.Instant.from("2026-12-17T18:00:00Z");
+		const at = (seconds: number) => ({ lastSeen: now.subtract({ seconds }).toString() });
+		expect(presenceOf(at(30), now)).toBe("active");
+		expect(presenceOf(at(300), now)).toBe("active");
+		expect(presenceOf(at(301), now)).toBe("recent");
+		expect(presenceOf(at(3600), now)).toBe("recent");
+		expect(presenceOf(at(3601), now)).toBe("idle");
+		expect(presenceOf({ lastSeen: null }, now)).toBe("never");
 	});
 });
