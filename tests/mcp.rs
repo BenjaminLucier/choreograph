@@ -1864,7 +1864,7 @@ async fn search_refuses_what_makes_no_sense_with_the_right_code() {
 }
 
 #[tokio::test]
-async fn search_takes_fts_syntax_as_plain_words() {
+async fn search_takes_fts_syntax_as_plain_words_and_never_fails_on_it() {
     let board = Board::start(NO_LIMITS);
     let (_, client) = follower(&board, &[]).await;
     let sent = ok(
@@ -1873,27 +1873,41 @@ async fn search_takes_fts_syntax_as_plain_words() {
         json!({"short": "say \"hello\" NEAR the star* -dash c:d"}),
     )
     .await;
+
+    // Each of these has a word in it that the message has, and so finds it.
     for query in [
-        "\"",
+        "\"hello\"",
         "\"hello",
         "star*",
         "NEAR",
-        "NEAR(a b)",
         "-dash",
         "c:d",
-        "a OR",
-        "(x",
+        "(hello)",
+        "hello NEAR",
+        "^say",
     ] {
         let found = ok(&client, "search", json!({"query": query})).await;
-        let expected = if matches!(query, "star*" | "NEAR" | "-dash" | "c:d") {
-            json!([sent])
-        } else {
-            json!([])
-        };
-        // `\"hello` and the others with a word in them find it or nothing, and never fail.
-        if expected != json!([]) {
-            assert_eq!(found["messages"], expected, "{query:?}");
-        }
+        assert_eq!(found["messages"], json!([sent]), "{query:?}");
+    }
+    // These have words the message doesn't: a search that finds nothing, not an error.
+    for query in [
+        "hello OR",
+        "hello AND",
+        "NEAR/2 star",
+        "a:b",
+        "NEAR(x y)",
+        "'; drop table message; --",
+    ] {
+        let found = ok(&client, "search", json!({"query": query})).await;
+        assert_eq!(found["messages"], json!([]), "{query:?}");
+    }
+    // And these have no word at all.
+    for query in ["\"", "*", "()", "-", "\"\" \"\""] {
+        assert_eq!(
+            refused(&client, "search", json!({"query": query})).await,
+            "invalid",
+            "{query:?}"
+        );
     }
 }
 
