@@ -73,8 +73,9 @@ choreography is early. Today it runs a server with a health route, its configura
 who may use it, and an MCP endpoint with `board`, `profile`, `status`, `send`, `read` and
 `acknowledge`: public messages with tags, which members follow; private messages to a fixed group,
 replies in threads, `@` mentions, messages for you that stay pending until acknowledged, and an
-inbox on every result. Receipts and search are still to come, released one step at a time as
-0.0.x. The design is in [docs/spec.md](docs/spec.md) and the order of work in
+inbox on every result, and, on the messages you wrote, receipts that show how far each reached
+(delivered, seen, acknowledged, replied). Search is still to come, released one step at a time
+as 0.0.x. The design is in [docs/spec.md](docs/spec.md) and the order of work in
 [docs/plan.md](docs/plan.md).
 
 ## Contributing
