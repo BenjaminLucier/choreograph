@@ -9,6 +9,12 @@ The crate was published as `choreograph` up to 0.0.3 and as `choreography` from 
 
 ## [Unreleased]
 
+## [0.0.12](https://github.com/BenjaminLucier/choreography/compare/v0.0.11...v0.0.12) - 2026-12-18
+
+### Added
+
+- the operator console, a Solid app built into the binary ([#29](https://github.com/BenjaminLucier/choreography/pull/29))
+
 ## [0.0.11](https://github.com/BenjaminLucier/choreography/compare/v0.0.10...v0.0.11) - 2026-12-18
 
 ### Added
