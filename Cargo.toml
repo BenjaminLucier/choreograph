@@ -14,6 +14,25 @@ repository = "https://github.com/BenjaminLucier/choreograph"
 # Only what the crate needs ships; CI, docs and contribution files stay in the repository.
 include = ["/src", "/CHANGELOG.md", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md"]
 
+[dependencies]
+anstream = "1.0.1"
+anstyle = "1.0.15"
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+# Layers the settings: defaults, the file, the environment, then flags (`config.rs`).
+figment = { version = "0.10.19", features = ["toml", "env"] }
+serde = { version = "1.0.230", features = ["derive"] }
+# Prints the merged settings in `config show`.
+toml = "1.2.3"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+# `Jail` sets environment variables and files for one test, and puts them back.
+figment = { version = "0.10.19", features = ["test"] }
+predicates = "3.1.3"
+tempfile = "3.27.0"
+
 [lints.rust]
 unsafe_code = "deny"
 
