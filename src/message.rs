@@ -23,6 +23,7 @@ use sqlx::SqliteConnection;
 
 use crate::config::Limits;
 use crate::credential;
+use crate::follow;
 use crate::member::Member;
 
 /// How many times a new message is tried with a fresh id before giving up; see `member::add`.
@@ -390,12 +391,27 @@ pub(crate) async fn following_after(
     Ok(grouped)
 }
 
+/// What `read` returns without ids: the following list since the member's cursor, then the cursor
+/// moved past everything sent so far. Run it in a transaction that took the write lock first
+/// (`begin immediate`), so no message lands between reading the list and moving the cursor.
+pub(crate) async fn catch_up(conn: &mut SqliteConnection, member_id: &str) -> Result<Following> {
+    let cursor = follow::cursor(conn, member_id).await?;
+    let follows = follow::of(conn, member_id).await?;
+    let latest = latest_seq(conn).await?;
+    let following = following_after(conn, member_id, &follows, cursor).await?;
+    if latest > cursor {
+        follow::set_cursor(conn, member_id, latest).await?;
+    }
+    Ok(following)
+}
+
 #[cfg(test)]
 mod tests {
     use sqlx::SqlitePool;
 
     use super::{
-        CheckError, Draft, add, check_draft, check_tags, following_after, full, recent, tag_counts,
+        CheckError, Draft, add, catch_up, check_draft, check_tags, following_after, full, recent,
+        tag_counts,
     };
     use crate::clock::Clock;
     use crate::config::Limits;
@@ -668,6 +684,33 @@ mod tests {
         assert_eq!(
             got["x"].iter().map(|m| &m.id).collect::<Vec<_>>(),
             [&new.id]
+        );
+    }
+
+    #[sqlx::test]
+    async fn catching_up_moves_the_cursor_past_everything_so_nothing_comes_twice(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let reader = member(&pool, "reader").await;
+        let writer = member(&pool, "writer").await;
+        let now = Clock::frozen("2026-12-17T10:00:00Z").now();
+        follow::replace(&mut conn, &reader.id, &tags(&["x"]))
+            .await
+            .unwrap();
+        add(&mut conn, now, &writer, &draft("one", None, &["x"]))
+            .await
+            .unwrap();
+        add(&mut conn, now, &writer, &draft("elsewhere", None, &["y"]))
+            .await
+            .unwrap();
+
+        let first = catch_up(&mut conn, &reader.id).await.unwrap();
+        let again = catch_up(&mut conn, &reader.id).await.unwrap();
+
+        assert_eq!(first["x"].len(), 1);
+        assert!(again.is_empty());
+        assert_eq!(
+            follow::cursor(&mut conn, &reader.id).await.unwrap(),
+            super::latest_seq(&mut conn).await.unwrap()
         );
     }
 }

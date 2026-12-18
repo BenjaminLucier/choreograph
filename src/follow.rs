@@ -1,11 +1,6 @@
 //! Follows: the tags a member receives public messages for, and how far it has read them.
 //! The repository.
 
-#![expect(
-    dead_code,
-    reason = "the tools that use these come in the next commits; this goes with the last"
-)]
-
 use anyhow::{Context, Result};
 use sqlx::SqliteConnection;
 

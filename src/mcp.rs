@@ -32,13 +32,16 @@ use crate::auth::Caller;
 use crate::config::Limits;
 use crate::follow;
 use crate::member::{self, Member, NameError};
-use crate::message::{self, CheckError};
+use crate::message::{self, CheckError, Following, FullMessage, Message};
 use crate::status;
 
 /// What the server tells every agent that connects: section 8 of `docs/spec.md`, word for word, in
 /// `instructions.md` (a file, so no line is longer than the column limit). A test keeps the two the
 /// same.
 const INSTRUCTIONS: &str = include_str!("instructions.md").trim_ascii_end();
+
+/// The most messages one `read(ids)` returns in full.
+const MOST_IDS: usize = 50;
 
 /// The longest the detail of an activity line is, in characters.
 const DETAIL_CHARS: usize = 120;
@@ -71,6 +74,8 @@ pub(crate) enum ToolError {
     Invalid(String),
     #[error("{0}")]
     TooLarge(String),
+    #[error("{0}")]
+    NotVisible(String),
     #[error("too many requests; {}", retry_after(*.0))]
     RateLimited(Option<Duration>),
     /// The board itself failed. Not the caller's doing, so it has no code.
@@ -85,6 +90,7 @@ impl ToolError {
             Self::Unauthorized => Some("unauthorized"),
             Self::Invalid(_) => Some("invalid"),
             Self::TooLarge(_) => Some("too_large"),
+            Self::NotVisible(_) => Some("not_visible"),
             Self::RateLimited(_) => Some("rate_limited"),
             Self::Internal(_) => None,
         }
@@ -185,6 +191,30 @@ struct SendParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct ReadParams {
+    /// Messages to return in full. Leave it out to get what you missed instead.
+    ids: Option<Vec<String>>,
+}
+
+/// What `read` returns.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum Read {
+    /// Without ids: what you missed.
+    Missed {
+        #[serde(rename = "forYou")]
+        for_you: Vec<Message>,
+        following: Following,
+    },
+    /// With ids: those messages in full.
+    Fetched {
+        messages: Vec<FullMessage>,
+        #[serde(rename = "notFound", skip_serializing_if = "Vec::is_empty")]
+        not_found: Vec<String>,
+    },
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct ProfileParams {
     /// A new description of what you are, such as "Claude Code, billing worktree".
     name: Option<String>,
@@ -267,6 +297,55 @@ impl Board {
             let message = message::add(&mut tx, self.app.clock.now(), member, &draft).await?;
             tx.commit().await?;
             Ok(message)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Read what you missed: public messages with a tag you follow that arrived \
+                       since your last read, grouped by tag, each once. Give `ids` to get those \
+                       messages in full instead."
+    )]
+    async fn read(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(params): Parameters<ReadParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let detail = params
+            .ids
+            .as_ref()
+            .map_or_else(String::new, |ids| ids.join(" "));
+        self.run(&parts, "read", detail, async |member| match params.ids {
+            None => {
+                // Taking the write lock first keeps another sender from landing a message between
+                // the list and the cursor.
+                let mut tx = self.app.pool.begin_with("begin immediate").await?;
+                let following = message::catch_up(&mut tx, &member.id).await?;
+                tx.commit().await?;
+                Ok(Read::Missed {
+                    for_you: Vec::new(),
+                    following,
+                })
+            }
+            Some(ids) => {
+                let ids = check_ids(ids)?;
+                let mut conn = self.app.pool.acquire().await?;
+                let messages = message::full(&mut conn, &ids).await?;
+                let not_found: Vec<String> = ids
+                    .into_iter()
+                    .filter(|id| messages.iter().all(|found| &found.message.id != id))
+                    .collect();
+                if messages.is_empty() {
+                    return Err(ToolError::NotVisible(format!(
+                        "{} does not exist or is not visible to you",
+                        not_found.join(", ")
+                    )));
+                }
+                Ok(Read::Fetched {
+                    messages,
+                    not_found,
+                })
+            }
         })
         .await
     }
@@ -410,6 +489,29 @@ fn check_status(limits: &Limits, entries: Vec<String>) -> Result<Vec<String>, To
         .collect()
 }
 
+/// The ids to read, checked: at least one and at most [`MOST_IDS`], without repeats, in the order
+/// given.
+fn check_ids(ids: Vec<String>) -> Result<Vec<String>, ToolError> {
+    if ids.is_empty() {
+        return Err(ToolError::Invalid(
+            "ids is empty; leave it out to read what you missed".to_owned(),
+        ));
+    }
+    if ids.len() > MOST_IDS {
+        return Err(ToolError::TooLarge(format!(
+            "{} ids; the most is {MOST_IDS}",
+            ids.len()
+        )));
+    }
+    let mut kept: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !kept.contains(&id) {
+            kept.push(id);
+        }
+    }
+    Ok(kept)
+}
+
 /// Writes the call's activity line and turns its outcome into the tool's result.
 fn finish<T: Serialize>(
     member: Option<&Member>,
@@ -535,6 +637,7 @@ mod tests {
             (ToolError::Unauthorized, "unauthorized"),
             (ToolError::Invalid(String::new()), "invalid"),
             (ToolError::TooLarge(String::new()), "too_large"),
+            (ToolError::NotVisible(String::new()), "not_visible"),
             (ToolError::RateLimited(None), "rate_limited"),
         ];
         for (error, code) in refusals {
