@@ -652,6 +652,46 @@ pub(crate) async fn recent(conn: &mut SqliteConnection, limit: i64) -> Result<Ve
     .collect()
 }
 
+/// The latest messages of every kind, private groups included, newest first, at most `limit`: what
+/// the operator's web page shows (spec section 4). A private message lists the members of its
+/// group other than its author, as everywhere.
+pub(crate) async fn everything(conn: &mut SqliteConnection, limit: i64) -> Result<Vec<Message>> {
+    sqlx::query_as!(
+        Row,
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
+                  (select json_group_array(t."tag") from "message_tag" t
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
+           from "message" m left join "member" a on a."id" = m."author_id"
+           order by m."seq" desc limit $1"#,
+        limit
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the latest messages")?
+    .into_iter()
+    .map(Row::into_message)
+    .collect()
+}
+
+/// A message's full text, for the operator: no visibility rule applies. `None` when there is no
+/// such message; `Some(None)` when it has no full text.
+pub(crate) async fn operator_full(
+    conn: &mut SqliteConnection,
+    id: &str,
+) -> Result<Option<Option<String>>> {
+    let row = sqlx::query!(r#"select "full" from "message" where "id" = $1"#, id)
+        .fetch_optional(conn)
+        .await
+        .context("reading a message's full text")?;
+    Ok(row.map(|row| row.full))
+}
+
 /// The messages `member_id` can see that match `search`, best match first (FTS5's `rank`, which
 /// is bm25), at most `search.limit`.
 /// Visibility is the `message_visible` join, the same as everywhere a member is shown messages:

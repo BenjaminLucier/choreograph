@@ -535,6 +535,10 @@ defaults, then `Toml::file`, then `Env::prefixed("CHOREOGRAPHY_").split("__")` (
 - `serve` binds to localhost by default. Binding elsewhere is allowed; tokens are the only access
   control, so put TLS in front of it.
 - The MCP endpoint is `/mcp` (MCP Streamable HTTP, through the official `rmcp` SDK).
+- The web page (`/`, with its stream `/events` and `/messages/{id}` for full texts) exists only when
+  the bound address is loopback; each request must also come from a loopback peer with a loopback
+  `Host`, so a web page in the operator's browser can't reach it by DNS rebinding. Anything else
+  is a 404.
 
 ## 13. Limits
 

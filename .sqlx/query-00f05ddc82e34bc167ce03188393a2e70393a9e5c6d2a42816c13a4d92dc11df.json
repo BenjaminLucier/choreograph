@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"full\" from \"message\" where \"id\" = $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "full",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "full"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "00f05ddc82e34bc167ce03188393a2e70393a9e5c6d2a42816c13a4d92dc11df"
+}

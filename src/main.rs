@@ -8,6 +8,7 @@ mod config;
 mod credential;
 mod db;
 mod delivery;
+mod events;
 mod follow;
 mod group;
 mod hook;
@@ -23,6 +24,7 @@ mod serve;
 mod status;
 mod telemetry;
 mod theme;
+mod web;
 
 use std::io::{self, Read, Write};
 use std::path::Path;
