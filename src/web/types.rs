@@ -10,8 +10,10 @@ use std::path::Path;
 
 use ts_rs::{Config, TS};
 
+use super::api::{MessageDetail, Problem, Thread, ThreadMessage};
 use super::overview::Overview;
 use super::stream::{MemberView, Update};
+use crate::delivery::{Acknowledgement, Receipt, State};
 use crate::events::Event;
 use crate::message::{Author, Message};
 
@@ -30,6 +32,13 @@ fn generated() -> String {
         Overview::decl(&cfg),
         Update::decl(&cfg),
         Event::decl(&cfg),
+        State::decl(&cfg),
+        Receipt::decl(&cfg),
+        Acknowledgement::decl(&cfg),
+        MessageDetail::decl(&cfg),
+        ThreadMessage::decl(&cfg),
+        Thread::decl(&cfg),
+        Problem::decl(&cfg),
     ];
     for declaration in declarations {
         out.push_str("export ");
