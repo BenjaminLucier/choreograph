@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                   where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                      as \"to_json?: String\"\n           from \"message\" m\n           join \"message_visible\" v on v.\"message_seq\" = m.\"seq\" and v.\"member_id\" = $2\n           left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  case when m.\"group_id\" is not null then\n                      (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                       where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                  end as \"to_json?: String\"\n           from \"delivery\" d\n           join \"message\" m on m.\"seq\" = d.\"message_seq\"\n           left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where d.\"member_id\" = $1 and d.\"acknowledged_at\" is null\n           order by m.\"seq\"",
   "describe": {
     "columns": [
       {
@@ -116,7 +116,7 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       false,
@@ -132,5 +132,5 @@
       true
     ]
   },
-  "hash": "ed7544b640e89c166004f6c54b4723f7f2c9bb8b8e7e213d239edf86b34beff5"
+  "hash": "0c6dd11688527f5ff811a0ee5dc1d8adbd779c5e9ec4cd3b505bd58f8d3f6ace"
 }

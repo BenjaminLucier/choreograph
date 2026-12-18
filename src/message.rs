@@ -670,9 +670,10 @@ pub(crate) async fn search(
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String",
                   m."reply_to_id", m."thread_id",
-                  (select json_group_array(g."member_id") from "private_group_member" g
-                   where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
-                      as "to_json?: String"
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
            from "message_search" s
            join "message" m on m."seq" = s."rowid"
            join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $1
@@ -733,9 +734,10 @@ pub(crate) async fn full(
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String",
                   m."reply_to_id", m."thread_id",
-                  (select json_group_array(g."member_id") from "private_group_member" g
-                   where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
-                      as "to_json?: String"
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
            from "message" m
            join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $2
            left join "member" a on a."id" = m."author_id"
@@ -824,9 +826,10 @@ pub(crate) async fn pending(conn: &mut SqliteConnection, member_id: &str) -> Res
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String",
                   m."reply_to_id", m."thread_id",
-                  (select json_group_array(g."member_id") from "private_group_member" g
-                   where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
-                      as "to_json?: String"
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
            from "delivery" d
            join "message" m on m."seq" = d."message_seq"
            left join "member" a on a."id" = m."author_id"
@@ -1876,15 +1879,18 @@ mod tests {
         .await;
         sent(&mut conn, &a, &draft("unrelated", None, &[])).await;
 
-        let short = [in_short.message.id.clone()];
+        let short = vec![in_short.message.id.clone()];
         assert_eq!(found(&mut conn, &a, "invoice").await, short);
         assert_eq!(found(&mut conn, &a, "fix").await, short);
         assert_eq!(found(&mut conn, &a, "rounding invoice").await, short);
-        let full = [in_full.message.id.clone()];
+        let full = vec![in_full.message.id.clone()];
         assert_eq!(found(&mut conn, &a, "migration").await, full);
         assert_eq!(found(&mut conn, &a, "unicode").await, full);
-        assert!(found(&mut conn, &a, "invoice migration").await.is_empty());
-        assert!(found(&mut conn, &a, "nothing").await.is_empty());
+        assert_eq!(
+            found(&mut conn, &a, "invoice migration").await,
+            Vec::<String>::new()
+        );
+        assert_eq!(found(&mut conn, &a, "nothing").await, Vec::<String>::new());
     }
 
     #[sqlx::test]
@@ -1938,13 +1944,16 @@ mod tests {
         }
         assert_eq!(
             found(&mut conn, &a, "\"hello\"").await,
-            [odd.message.id.clone()]
+            vec![odd.message.id.clone()]
         );
         assert_eq!(
             found(&mut conn, &a, "star*").await,
-            [odd.message.id.clone()]
+            vec![odd.message.id.clone()]
         );
-        assert_eq!(found(&mut conn, &a, "NEAR").await, [odd.message.id.clone()]);
+        assert_eq!(
+            found(&mut conn, &a, "NEAR").await,
+            vec![odd.message.id.clone()]
+        );
         assert_eq!(found(&mut conn, &a, "-dash c:d").await, [odd.message.id]);
     }
 
@@ -1972,7 +1981,10 @@ mod tests {
             .await
             .message;
 
-        assert_eq!(found(&mut conn, &c, "swordfish").await, [open.id.clone()]);
+        assert_eq!(
+            found(&mut conn, &c, "swordfish").await,
+            vec![open.id.clone()]
+        );
         let group = [open.id.clone(), answer.id.clone(), secret.id.clone()];
         assert_eq!(found(&mut conn, &a, "swordfish").await, group);
         assert_eq!(found(&mut conn, &b, "swordfish").await, group);
@@ -2030,12 +2042,15 @@ mod tests {
         );
         assert_eq!(
             run(&mut conn, &["x", "y"], None, None).await,
-            [old.id.clone()]
+            vec![old.id.clone()]
         );
-        assert!(run(&mut conn, &["z"], None, None).await.is_empty());
+        assert_eq!(
+            run(&mut conn, &["z"], None, None).await,
+            Vec::<String>::new()
+        );
         assert_eq!(
             run(&mut conn, &[], Some(&b.id), None).await,
-            [middle.id.clone()]
+            vec![middle.id.clone()]
         );
         assert_eq!(
             run(&mut conn, &[], Some(&a.id), None).await,
@@ -2049,15 +2064,15 @@ mod tests {
             [new.id.clone(), middle.id.clone()]
         );
         let since = Some("2026-12-15T10:00:00.251Z");
-        assert_eq!(run(&mut conn, &[], None, since).await, [new.id.clone()]);
+        assert_eq!(run(&mut conn, &[], None, since).await, vec![new.id.clone()]);
         // An offset is the same instant: 12:00 at +02:00 is 10:00Z.
         let since = Some("2026-12-17T12:00:00+02:00");
-        assert_eq!(run(&mut conn, &[], None, since).await, [new.id.clone()]);
+        assert_eq!(run(&mut conn, &[], None, since).await, vec![new.id.clone()]);
         // All of them together.
         let since = Some("2026-12-11T00:00:00Z");
         assert_eq!(
             run(&mut conn, &["y"], Some(&a.id), since).await,
-            [new.id.clone()]
+            vec![new.id.clone()]
         );
     }
 
