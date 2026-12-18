@@ -49,8 +49,14 @@ struct Board {
 impl Board {
     /// Starts a server bound to `addr`, whose port is 0.
     fn start(addr: &str) -> Self {
+        Self::start_with(addr, &[])
+    }
+
+    /// As [`Board::start`], with these settings in the environment.
+    fn start_with(addr: &str, settings: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut child = choreography(dir.path())
+            .envs(settings.iter().copied())
             .args(["serve", "--addr", addr])
             .stdout(Stdio::piped())
             .spawn()
@@ -287,6 +293,7 @@ fn the_console_is_served_on_loopback_with_a_policy_that_allows_nothing_external(
     for path in [
         "/",
         "/api/events",
+        "/api/messages?tag=billing",
         "/api/messages/msg_7c2k3d4f5g",
         "/api/threads/msg_7c2k3d4f5g",
         "/api/members/m_7c2k3d",
@@ -385,6 +392,7 @@ fn bound_to_another_address_only_mcp_and_health_are_served() {
     for path in [
         "/",
         "/api/events",
+        "/api/messages?tag=billing",
         "/api/messages/msg_7c2k3d4f5g",
         "/api/threads/msg_7c2k3d4f5g",
         "/api/members/m_7c2k3d",
@@ -886,6 +894,273 @@ async fn a_members_pending_list_follows_sends_and_acknowledgements_and_its_inbox
     }
 }
 
+/// A board with a rate limit high enough to send a few dozen messages in a test.
+#[cfg(feature = "web")]
+fn busy_board() -> Board {
+    Board::start_with(
+        "127.0.0.1:0",
+        &[
+            ("CHOREOGRAPHY_RATE_LIMIT__PER_MEMBER_BURST", "1000"),
+            ("CHOREOGRAPHY_RATE_LIMIT__PER_MEMBER_PER_SECOND", "1000"),
+        ],
+    )
+}
+
+/// The ids in a page of `/api/messages`.
+#[cfg(feature = "web")]
+fn page_ids(page: &Value) -> Vec<String> {
+    ids_of(&page["items"])
+}
+
+/// A page of `/api/messages?{query}`, which must be a 200.
+#[cfg(feature = "web")]
+fn page(board: &Board, query: &str) -> Value {
+    let (status, content_type, page) = board.api(&format!("/api/messages?{query}"));
+    assert_eq!(status, 200, "{query}: {page}");
+    assert_eq!(content_type, "application/json");
+    page
+}
+
+#[cfg(feature = "web")]
+async fn send(client: &Client, args: Value) -> String {
+    call(client, "send", args).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[cfg(feature = "web")]
+#[tokio::test]
+async fn the_message_list_filters_by_tag_author_privacy_pending_and_words_alone_and_together() {
+    let board = busy_board();
+    let ann = board.add_member("ann");
+    let bob = board.add_member("bob");
+    let cy = board.add_member("cy");
+    let a = board.connect(&ann.token).await;
+    let b = board.connect(&bob.token).await;
+    let c = board.connect(&cy.token).await;
+    let m1 = send(
+        &a,
+        json!({ "short": "the invoice was fixed", "tags": ["billing"] }),
+    )
+    .await;
+    let m2 = send(
+        &b,
+        json!({ "short": "deploy is green", "tags": ["ops", "billing"] }),
+    )
+    .await;
+    let m3 = send(
+        &a,
+        json!({ "short": "secret invoice talk", "to": [bob.id] }),
+    )
+    .await;
+    let m4 = send(
+        &c,
+        json!({ "short": "lunch?", "full": "pizza, long text about invoices" }),
+    )
+    .await;
+    let m5 = send(
+        &b,
+        json!({ "short": "for cy", "to": [cy.id], "tags": ["ops"] }),
+    )
+    .await;
+    // Bob acknowledges m3, so it is pending for nobody. m5 is pending for cy.
+    call(&b, "acknowledge", json!({ "ids": [m3] })).await;
+
+    // No filter: everything, private ones included, newest first, and nothing more to fetch.
+    let all = page(&board, "");
+    assert_eq!(
+        page_ids(&all),
+        [
+            m5.as_str(),
+            m4.as_str(),
+            m3.as_str(),
+            m2.as_str(),
+            m1.as_str()
+        ]
+    );
+    assert_eq!(all["nextCursor"], Value::Null);
+    assert_eq!(all["items"][2]["to"], json!([bob.id]));
+
+    let ids = |query: &str| page_ids(&page(&board, query));
+    assert_eq!(ids("tag=billing"), [m2.as_str(), m1.as_str()]);
+    assert_eq!(ids("tag=ops"), [m5.as_str(), m2.as_str()]);
+    assert_eq!(ids("tag=nothing"), Vec::<String>::new());
+    assert_eq!(ids(&format!("from={}", ann.id)), [m3.as_str(), m1.as_str()]);
+    assert_eq!(ids("private=true"), [m5.as_str(), m3.as_str()]);
+    assert_eq!(
+        ids("private=false"),
+        [m4.as_str(), m2.as_str(), m1.as_str()]
+    );
+    assert_eq!(ids("pending=true"), [m5.as_str()]);
+    assert_eq!(
+        ids("pending=false"),
+        [m4.as_str(), m3.as_str(), m2.as_str(), m1.as_str()]
+    );
+    // Words go through the index: stemmed, found in the full text too, newest first.
+    assert_eq!(ids("q=invoice"), [m4.as_str(), m3.as_str(), m1.as_str()]);
+    assert_eq!(ids("q=invoices%20pizza"), [m4.as_str()]);
+    assert_eq!(ids("q=fix"), [m1.as_str()]);
+    // Together, with "and".
+    assert_eq!(ids(&format!("tag=billing&from={}", bob.id)), [m2.as_str()]);
+    assert_eq!(ids("tag=ops&private=true"), [m5.as_str()]);
+    assert_eq!(ids("q=invoice&private=true"), [m3.as_str()]);
+    assert_eq!(ids("q=invoice&private=false&tag=billing"), [m1.as_str()]);
+    assert_eq!(
+        ids(&format!("q=invoice&from={}&private=false", ann.id)),
+        [m1.as_str()]
+    );
+    assert_eq!(ids("pending=true&private=false"), Vec::<String>::new());
+    // Empty values are the same as absent ones.
+    assert_eq!(
+        ids("tag=&from=&private=&pending=&q=&cursor=&limit="),
+        page_ids(&all)
+    );
+    // No token, in anything the console is sent.
+    for issued in [&ann, &bob, &cy] {
+        assert!(!all.to_string().contains(&issued.token));
+    }
+    assert!(!all.to_string().to_lowercase().contains("token"));
+}
+
+#[cfg(feature = "web")]
+#[tokio::test]
+async fn walking_the_pages_misses_and_repeats_nothing_while_messages_are_sent() {
+    let board = busy_board();
+    let ann = board.add_member("ann");
+    let a = board.connect(&ann.token).await;
+    for n in 0..23 {
+        let tags = if n % 2 == 0 {
+            json!(["even"])
+        } else {
+            json!([])
+        };
+        send(&a, json!({ "short": format!("walk {n}"), "tags": tags })).await;
+    }
+    let mut late = 0;
+    for query in ["", "q=walk", "tag=even"] {
+        // What there is before the walk starts: it must be walked, whole and in order.
+        let before = page_ids(&page(&board, &format!("{query}&limit=200")));
+        assert!(before.len() >= 12, "{query}");
+        let mut walked = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let next_page = page(&board, &format!("{query}&limit=5&cursor={cursor}"));
+            walked.extend(page_ids(&next_page));
+            if walked.len() == 5 {
+                // Sent mid-walk, newer than anything a cursor stops at.
+                for _ in 0..3 {
+                    late += 1;
+                    send(
+                        &a,
+                        json!({ "short": format!("walk late {late}"), "tags": ["even"] }),
+                    )
+                    .await;
+                }
+            }
+            let Some(next) = next_page["nextCursor"].as_str() else {
+                break;
+            };
+            // A full page when there is more, and an opaque, URL-safe cursor.
+            assert_eq!(next_page["items"].as_array().unwrap().len(), 5);
+            assert!(
+                next.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            );
+            cursor = next.to_owned();
+        }
+        assert_eq!(walked, before, "{query}");
+    }
+}
+
+#[cfg(feature = "web")]
+#[test]
+fn a_bad_parameter_is_a_422_problem_json_that_names_it() {
+    let board = Board::start("127.0.0.1:0");
+    let too_long = format!("q={}", "w".repeat(201));
+    for (query, parameter) in [
+        ("cursor=garbage!", "cursor"),
+        // Valid base64 that says something else: `seq:0`, `seq:-3`, `not a seq`.
+        ("cursor=c2VxOjA", "cursor"),
+        ("cursor=c2VxOi0z", "cursor"),
+        ("cursor=bm90IGEgc2Vx", "cursor"),
+        ("limit=0", "limit"),
+        ("limit=201", "limit"),
+        ("limit=-1", "limit"),
+        ("limit=ten", "limit"),
+        ("limit=5&limit=6", "limit"),
+        ("private=maybe", "private"),
+        ("private=1", "private"),
+        ("pending=yes", "pending"),
+        (too_long.as_str(), "q"),
+        ("nope=1", "query"),
+    ] {
+        let reply = board.get(&format!("/api/messages?{query}"), &board.local());
+        assert!(reply.starts_with("HTTP/1.1 422"), "{query}: {reply}");
+        assert_eq!(
+            header(&reply, "content-type").as_deref(),
+            Some("application/problem+json")
+        );
+        let problem: Value = serde_json::from_str(body(&reply)).unwrap();
+        assert_eq!(problem["code"], "invalid_parameter", "{query}");
+        assert_eq!(problem["status"], 422);
+        assert_eq!(problem["parameter"], parameter, "{query}");
+        assert!(problem["detail"].as_str().unwrap().contains(parameter));
+    }
+    // A well-formed cursor past everything is an empty page, and the largest limit is fine.
+    // `seq:7` in base64url.
+    let (status, _, page) = board.api("/api/messages?cursor=c2VxOjc&limit=200");
+    assert_eq!(status, 200);
+    assert_eq!(page, json!({ "items": [], "nextCursor": null }));
+    // Only reading.
+    let post = board.send("POST", "/api/messages", &board.local());
+    assert!(post.starts_with("HTTP/1.1 405"), "{post}");
+}
+
+#[cfg(feature = "web")]
+#[tokio::test]
+async fn search_words_are_only_words_whatever_characters_they_hold() {
+    let board = Board::start("127.0.0.1:0");
+    let ann = board.add_member("ann");
+    let a = board.connect(&ann.token).await;
+    let id = send(&a, json!({ "short": "cats AND dogs, near (the) fence" })).await;
+    for query in [
+        "AND",
+        "OR",
+        "NOT",
+        "NEAR",
+        "a*",
+        "%22",
+        "%22%22",
+        "-cats",
+        "cats:",
+        "%5Ecats",
+        "(",
+        ")",
+        "*",
+        "-",
+        "%22unbalanced",
+        "cats%20OR",
+        "NEAR(a%20b)",
+        "short:cats",
+        "%27%3B--",
+        "%F0%9F%90%88",
+    ] {
+        let (status, _, page) = board.api(&format!("/api/messages?q={query}"));
+        assert_eq!(status, 200, "{query}: {page}");
+        assert!(page["items"].is_array(), "{query}");
+    }
+    // Operators are words: AND matches the word, not a conjunction; a word with no match is
+    // empty; a query with no word in it is no filter.
+    assert_eq!(page_ids(&page(&board, "q=AND")), [id.as_str()]);
+    assert_eq!(
+        page_ids(&page(&board, "q=cats%20OR%20birds")),
+        Vec::<String>::new()
+    );
+    assert_eq!(page_ids(&page(&board, "q=-")), [id.as_str()]);
+    assert_eq!(page_ids(&page(&board, "q=fence%20near")), [id.as_str()]);
+}
+
 #[cfg(feature = "web")]
 #[cfg(unix)]
 #[test]
@@ -923,6 +1198,7 @@ fn without_the_web_feature_only_mcp_and_health_are_served_even_on_loopback() {
     for path in [
         "/",
         "/api/events",
+        "/api/messages?tag=billing",
         "/api/messages/msg_7c2k3d4f5g",
         "/api/threads/msg_7c2k3d4f5g",
         "/api/members/m_7c2k3d",

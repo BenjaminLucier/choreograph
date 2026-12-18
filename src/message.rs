@@ -684,6 +684,85 @@ pub(crate) async fn everything(conn: &mut SqliteConnection, limit: i64) -> Resul
     .collect()
 }
 
+/// What the operator console's message list asks for; every part is optional and they combine
+/// with "and".
+#[cfg(feature = "web")]
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Filter {
+    /// Only messages carrying this tag.
+    pub(crate) tag: Option<String>,
+    /// Only messages by this member's public id.
+    pub(crate) from: Option<String>,
+    /// `Some(true)` only private messages, `Some(false)` only public ones.
+    pub(crate) private: Option<bool>,
+    /// `Some(true)` only messages still pending for at least one member, `Some(false)` only those
+    /// pending for nobody.
+    pub(crate) pending: Option<bool>,
+    /// An FTS5 `MATCH` expression (`search::match_expression`).
+    pub(crate) expression: Option<String>,
+}
+
+/// One page of the operator console's message list: the messages of any kind, private groups
+/// included, that pass `filter`, newest first by `seq` (never by time, and never by rank, so a
+/// search pages like the feed), with `seq` below `before` when given. Returns each message with
+/// its `seq`, at most `limit`, plus whether more follow.
+///
+/// A message sent while a walk is under way has a higher `seq` than any cursor handed out, so it
+/// can't shift a page: nothing is missed or repeated.
+#[cfg(feature = "web")]
+pub(crate) async fn page(
+    conn: &mut SqliteConnection,
+    filter: &Filter,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<(Vec<(i64, Message)>, bool)> {
+    let rows = sqlx::query_as!(
+        Row,
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
+                  (select json_group_array(t."tag") from "message_tag" t
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
+           from "message" m left join "member" a on a."id" = m."author_id"
+           where ($1 is null or m."seq" < $1)
+             and ($2 is null or exists (select 1 from "message_tag" t
+                                        where t."message_seq" = m."seq" and t."tag" = $2))
+             and ($3 is null or m."author_id" = $3)
+             and ($4 is null or (m."group_id" is not null) = $4)
+             and ($5 is null or exists (select 1 from "delivery" d
+                                        where d."message_seq" = m."seq"
+                                          and d."acknowledged_at" is null) = $5)
+             and ($6 is null or m."seq" in (select s."rowid" from "message_search" s
+                                            where s."message_search" match $6))
+           order by m."seq" desc limit $7"#,
+        before,
+        filter.tag,
+        filter.from,
+        filter.private,
+        filter.pending,
+        filter.expression,
+        limit + 1
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading a page of messages")?;
+    let more = i64::try_from(rows.len()).is_ok_and(|n| n > limit);
+    let kept = usize::try_from(limit).context("the page size")?;
+    let page = rows
+        .into_iter()
+        .take(kept)
+        .map(|row| {
+            let seq = row.seq;
+            row.into_message().map(|message| (seq, message))
+        })
+        .collect::<Result<_>>()?;
+    Ok((page, more))
+}
+
 /// One message of any kind, private ones included, for the operator console: its compact form and
 /// its full text (`None` when it has none). `None` when there is no such message.
 #[cfg(feature = "web")]

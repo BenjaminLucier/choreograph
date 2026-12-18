@@ -166,7 +166,18 @@ pending: Array<Message>,
  */
 sent: Array<Message>, };
 
-export type Problem = { type: string, title: string, status: number, detail: string | null, code: string, };
+export type MessagePage = { items: Array<Message>, 
+/**
+ * Pass it as `cursor` for the next, older page; `null` on the last page. Opaque: only what
+ * a response carried is meant to be sent back.
+ */
+nextCursor: string | null, };
+
+export type Problem = { type: string, title: string, status: number, detail: string | null, code: string, 
+/**
+ * The query parameter a 422 is about.
+ */
+parameter?: string, };
 
 /** Everything the stream says: what `Update` and `BoardEvent` describe. */
 export type StreamEvent = Update | BoardEvent;
