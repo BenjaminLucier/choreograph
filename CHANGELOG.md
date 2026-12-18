@@ -9,6 +9,12 @@ The crate was published as `choreograph` up to 0.0.3 and as `choreography` from 
 
 ## [Unreleased]
 
+## [0.0.9](https://github.com/BenjaminLucier/choreography/compare/v0.0.8...v0.0.9) - 2026-12-18
+
+### Added
+
+- OpenTelemetry export ([#20](https://github.com/BenjaminLucier/choreography/pull/20))
+
 ## [0.0.8](https://github.com/BenjaminLucier/choreography/compare/v0.0.7...v0.0.8) - 2026-12-18
 
 ### Added
