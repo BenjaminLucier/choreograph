@@ -94,11 +94,12 @@ pub(crate) async fn add(
     bail!("couldn't find an unused id after {ATTEMPTS} tries")
 }
 
-/// Every member, oldest first.
+/// Every member, oldest first. Ordered by the instant, not the stored text, whose fractional
+/// digits vary in length.
 pub(crate) async fn list(conn: &mut SqliteConnection) -> Result<Vec<Member>> {
     let rows = sqlx::query!(
         r#"select "id", "name", "authority", "created_at", "last_seen"
-           from "member" order by "created_at", "id""#
+           from "member" order by unixepoch("created_at", 'subsec'), "id""#
     )
     .fetch_all(conn)
     .await
@@ -337,5 +338,26 @@ mod tests {
         assert_eq!(get(&mut conn, "m_000000").await.unwrap(), None);
         assert!(!touch(&mut conn, "m_000000", now).await.unwrap());
         assert!(!set_name(&mut conn, "m_000000", "x").await.unwrap());
+    }
+
+    #[sqlx::test]
+    async fn members_list_in_creation_order_whatever_the_fraction_digits(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        // Compared as text, "00.5Z" sorts before "00Z" ('.' is below 'Z') though it is later.
+        let first = Clock::frozen("2026-12-17T10:00:00Z").now();
+        let second = Clock::frozen("2026-12-17T10:00:00.5Z").now();
+        let third = Clock::frozen("2026-12-17T10:00:00.75Z").now();
+        let (a, _) = add(&mut conn, third, None, false).await.unwrap();
+        let (b, _) = add(&mut conn, first, None, false).await.unwrap();
+        let (c, _) = add(&mut conn, second, None, false).await.unwrap();
+
+        let ids: Vec<_> = list(&mut conn)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+
+        assert_eq!(ids, [b.id, c.id, a.id]);
     }
 }
