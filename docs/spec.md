@@ -461,6 +461,9 @@ choreograph member list
 choreograph member remove <id>
 choreograph member token <id>            # issues a new token, revoking the old one
 choreograph member authority <id> on|off
+choreograph config init                  # writes a commented choreograph.toml
+choreograph config show                  # prints the settings serve would use
+choreograph config path                  # prints which file is read
 choreograph hook install claude-code
 ```
 
@@ -471,15 +474,29 @@ only when `serve` is bound to a loopback address. Bound anywhere else, only `/mc
 
 ### Configuration
 
-Every setting can be given in any of four places. Later ones override earlier ones:
+Every setting can be given in up to four places. Later ones override earlier ones:
 
-1. Built-in defaults.
-2. A TOML file: `choreograph.toml` in the working directory, or the path in `--config` or
-   `CHOREOGRAPH_CONFIG`.
-3. Environment variables, `CHOREOGRAPH_` followed by the setting's path in capitals, with `__`
-   between levels: `CHOREOGRAPH_RETENTION`, `CHOREOGRAPH_LIMITS__SHORT_CHARS`. A `.env` file in
-   the working directory is loaded first, without overriding variables already set.
-4. Command-line flags on `serve`: `--addr`, `--db`, `--retention`, `--log-format`.
+1. The built-in default.
+2. The config file: `choreograph.toml` in the working directory, or the path given by `--config`
+   or `CHOREOGRAPH_CONFIG`. The file belongs to a board, beside its database, not in a per-user
+   config folder. A missing file is fine.
+3. An environment variable: `CHOREOGRAPH_` and the setting's path in capitals, `__` between
+   levels: `CHOREOGRAPH_RETENTION`, `CHOREOGRAPH_LIMITS__SHORT_CHARS`. Every setting has one.
+4. A flag on `serve`. Only what people change from run to run has one:
+
+| Flag | Setting | Default |
+|---|---|---|
+| `--config` | (the file's path) | `choreograph.toml` |
+| `--addr` | `addr` | `127.0.0.1:4790` |
+| `--db` | `db` | `choreograph.db` |
+| `--retention` | `retention` | `7d` |
+| `--log-format` | `log_format` | `pretty` |
+
+An unknown key or a bad value fails at start-up, and the error names the key and where it came
+from: the file, the environment, or a flag. No `.env` file is read.
+
+`choreograph config init` writes this file, commented out, and `config show` prints the merged
+settings `serve` would use:
 
 ```toml
 # choreograph.toml: every key is optional; these are the defaults.
@@ -503,9 +520,10 @@ per_member_per_second = 10
 per_member_burst = 50
 ```
 
-The stack is the usual Rust one: `clap` for commands and flags, `dotenvy` for `.env`, and
-`figment` to merge the defaults, the TOML file, the environment and the flags into one typed,
-`serde`-deserialized `Config`. An unknown key or a bad value fails at start-up and names the key.
+figment merges the four into one `serde` `Config` with `deny_unknown_fields`: `Serialized`
+defaults, then `Toml::file`, then `Env::prefixed("CHOREOGRAPH_").split("__")` (ignoring
+`CONFIG`, which names the file rather than a setting), then the flags that were given, as
+`Serialized`. `config show` prints the result.
 
 ### Serving
 
@@ -526,7 +544,8 @@ The stack is the usual Rust one: `clap` for commands and flags, `dotenvy` for `.
 | Followed tags | 64 |
 | Requests per member | 10 per second, burst 50 |
 
-All configurable, under `[limits]` and `[rate_limit]` ([Configuration](#configuration)).
+All configurable in the config file, under `[limits]` and `[rate_limit]`
+([Configuration](#configuration)).
 
 ## 14. Later primitives
 
