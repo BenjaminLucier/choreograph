@@ -8,6 +8,7 @@ import { useConsole } from "~/board/console-context";
 import { messagePath, parseSelection } from "~/board/selection";
 import { cx } from "~/ui/cx";
 import { EmptyState, LoadingLine } from "~/ui/states";
+import { MemberLink } from "./member-link";
 import { Unreachable } from "./members-pane";
 import { Pane } from "./pane";
 import { Time } from "./time";
@@ -71,9 +72,9 @@ function MessageCard(props: { message: Message }) {
 			)}
 		>
 			<div class="flex flex-wrap items-baseline gap-x-2">
-				<span class="font-semibold [overflow-wrap:anywhere]">
+				<MemberLink id={message().from.id} class="font-semibold [overflow-wrap:anywhere]">
 					{nameOf(message().from.id, message().from.name)}
-				</span>
+				</MemberLink>
 				<code class="font-mono text-xs text-ink-faint">{message().from.id}</code>
 				<span class="ml-auto shrink-0 text-xs text-ink-muted">
 					<Time at={message().sentAt} />
@@ -88,7 +89,9 @@ function MessageCard(props: { message: Message }) {
 							<span class="inline-flex flex-wrap gap-1">
 								<For each={to()}>
 									{(id) => (
-										<span class="rounded border border-line-strong px-1.5 py-px">{nameOf(id)}</span>
+										<MemberLink id={id} class="rounded border border-line-strong px-1.5 py-px">
+											{nameOf(id)}
+										</MemberLink>
 									)}
 								</For>
 							</span>

@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { messagePath, moveCursor, parseSelection } from "./selection";
+import { memberPath, messagePath, moveCursor, parseSelection } from "./selection";
 
 describe("parseSelection", () => {
 	it("reads a message and a thread from the path", () => {
 		expect(parseSelection("/messages/msg_1")).toEqual({ kind: "message", id: "msg_1" });
 		expect(parseSelection("/threads/msg_2/")).toEqual({ kind: "thread", id: "msg_2" });
+		expect(parseSelection("/members/m_aaaaaa")).toEqual({ kind: "member", id: "m_aaaaaa" });
 		expect(parseSelection(messagePath("a b/c"))).toEqual({ kind: "message", id: "a b/c" });
 	});
 
 	it("selects nothing for any other path", () => {
 		for (const path of [
 			"/",
-			"/members/m_1",
+			"/members",
+			"/members/m_1/x",
 			"/messages",
 			"/messages/",
 			"/messages/a/b",
@@ -19,6 +21,12 @@ describe("parseSelection", () => {
 		]) {
 			expect(parseSelection(path)).toEqual({ kind: "none" });
 		}
+	});
+});
+
+describe("memberPath", () => {
+	it("makes an address parseSelection reads back", () => {
+		expect(parseSelection(memberPath("m_aaaaaa"))).toEqual({ kind: "member", id: "m_aaaaaa" });
 	});
 });
 

@@ -1,4 +1,4 @@
-import type { MessageDetail, Problem, Thread } from "./types.gen";
+import type { MemberDetail, MessageDetail, Problem, Thread } from "./types.gen";
 
 /** An answer that wasn't a success: the problem the board sent, or what the network said. */
 export class ApiError extends Error {
@@ -17,6 +17,7 @@ export class ApiError extends Error {
 export interface Api {
 	message(id: string): Promise<MessageDetail>;
 	thread(id: string): Promise<Thread>;
+	member(id: string): Promise<MemberDetail>;
 }
 
 export type Fetch = (input: string) => Promise<Response>;
@@ -40,6 +41,7 @@ export function createApi(fetchImpl: Fetch = (input) => fetch(input)): Api {
 	return {
 		message: (id) => get(`/api/messages/${encodeURIComponent(id)}`),
 		thread: (id) => get(`/api/threads/${encodeURIComponent(id)}`),
+		member: (id) => get(`/api/members/${encodeURIComponent(id)}`),
 	};
 }
 

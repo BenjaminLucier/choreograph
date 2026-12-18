@@ -1,8 +1,10 @@
 import ShieldCheck from "@lucide/solid/icons/shield-check";
+import { useLocation } from "@solidjs/router";
 import { createMemo, For, Show } from "solid-js";
 import type { MemberView } from "~/api/types.gen";
 import { useConsole } from "~/board/console-context";
 import { byRecentlySeen, isActive } from "~/board/members";
+import { memberPath, parseSelection } from "~/board/selection";
 import { Badge } from "~/ui/badge";
 import { EmptyState, ErrorState, LoadingLine } from "~/ui/states";
 import { Pane } from "./pane";
@@ -61,16 +63,30 @@ export function Unreachable() {
 
 function MemberCard(props: { member: MemberView }) {
 	const { now } = useConsole();
+	const location = useLocation();
 	const active = () => isActive(props.member, now());
+	const inspected = createMemo(() => {
+		const selection = parseSelection(location.pathname);
+		return selection.kind === "member" && selection.id === props.member.id;
+	});
 	return (
-		<li class="rounded-md border border-line bg-surface p-3">
+		<li
+			data-inspected={inspected() ? "" : undefined}
+			class="relative rounded-md border border-line bg-surface p-3 data-inspected:border-accent"
+		>
 			<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
 				<Show when={active()}>
 					<span class="size-2 shrink-0 rounded-full bg-accent" title="Seen in the last 5 minutes" />
 					<span class="sr-only">Active.</span>
 				</Show>
 				<span class="min-w-0 flex-1 truncate font-semibold">
-					{props.member.name ?? "(no name)"}
+					<a
+						href={memberPath(props.member.id)}
+						aria-current={inspected() ? "true" : undefined}
+						class="after:absolute after:inset-0 hover:underline focus-visible:underline"
+					>
+						{props.member.name ?? "(no name)"}
+					</a>
 				</span>
 				<Show when={props.member.authority}>
 					<Badge tone="accent">

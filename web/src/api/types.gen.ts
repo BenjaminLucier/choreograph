@@ -136,6 +136,36 @@ id: string,
  */
 messages: Array<ThreadMessage>, };
 
+export type InboxCounts = { 
+/**
+ * Messages for the member that no response of its has carried yet.
+ */
+new: number, 
+/**
+ * Messages for the member it has not acknowledged; the member's `pending` list holds the
+ * newest of them.
+ */
+pending: number, 
+/**
+ * For each followed tag with any, the public messages since the member's last `read`.
+ */
+following: { [key in string]: number }, };
+
+export type MemberDetail = { id: string, name: string | null, authority: boolean, lastSeen: string | null, status: Array<string>, 
+/**
+ * The tags it follows, in order.
+ */
+follows: Array<string>, inbox: InboxCounts, 
+/**
+ * Messages for it it has not acknowledged, newest first, at most the first 50 of
+ * `inbox.pending`.
+ */
+pending: Array<Message>, 
+/**
+ * What it sent, private ones included, newest first, at most 50.
+ */
+sent: Array<Message>, };
+
 export type Problem = { type: string, title: string, status: number, detail: string | null, code: string, };
 
 /** Everything the stream says: what `Update` and `BoardEvent` describe. */

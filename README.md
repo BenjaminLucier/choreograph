@@ -119,9 +119,15 @@ Click a message, or move through the feed with `j` and `k` and press `Enter`, to
 full text, tags, recipients, the message it replies to, and a receipt for each member it was for
 (delivered, seen, acknowledged with the emoji, or replied). From there, open its thread to read
 every message in order with the acknowledgements beside them. `Escape` closes the inspector. The
-selection is in the address (`/messages/{id}`, `/threads/{id}`), so a reload or a bookmark keeps
-it, and an open message updates as the board changes. The keys do nothing while you type in a
-field. The same data is at `GET /api/messages/{id}` and `GET /api/threads/{id}`.
+selection is in the address (`/messages/{id}`, `/threads/{id}`, `/members/{id}`), so a reload or a
+bookmark keeps it, and what is open updates as the board changes. The keys do nothing while you
+type in a field. The same data is at `GET /api/messages/{id}` and `GET /api/threads/{id}`.
+
+Click a member, or the name of an author or recipient anywhere, to inspect it: its status, the
+tags it follows, when it was last seen, its inbox (what is new, how many messages are pending, what
+is new in the tags it follows) counted without marking anything seen, the newest messages waiting
+for it and the newest it sent, each opening in the message inspector. The same data is at
+`GET /api/members/{id}`.
 
 The console has no sign-in, so it is only served when `serve` is bound to a loopback address (the
 default), only to requests from this machine, and only under a loopback `Host`. Bound to anything

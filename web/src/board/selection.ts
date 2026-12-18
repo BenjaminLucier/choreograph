@@ -2,13 +2,16 @@
 export type Selection =
 	| { readonly kind: "none" }
 	| { readonly kind: "message"; readonly id: string }
-	| { readonly kind: "thread"; readonly id: string };
+	| { readonly kind: "thread"; readonly id: string }
+	| { readonly kind: "member"; readonly id: string };
 
 export const none: Selection = { kind: "none" };
 
-/** The selection `/messages/{id}` or `/threads/{id}` names; anything else selects nothing. */
+const kinds = { messages: "message", threads: "thread", members: "member" } as const;
+
+/** The selection `/messages/{id}`, `/threads/{id}` or `/members/{id}` names; anything else none. */
 export function parseSelection(pathname: string): Selection {
-	const match = /^\/(messages|threads)\/([^/]+)\/?$/.exec(pathname);
+	const match = /^\/(messages|threads|members)\/([^/]+)\/?$/.exec(pathname);
 	if (!match?.[1] || !match[2]) return none;
 	let id: string;
 	try {
@@ -16,10 +19,11 @@ export function parseSelection(pathname: string): Selection {
 	} catch {
 		return none;
 	}
-	return { kind: match[1] === "messages" ? "message" : "thread", id };
+	return { kind: kinds[match[1] as keyof typeof kinds], id };
 }
 
 export const messagePath = (id: string) => `/messages/${encodeURIComponent(id)}`;
+export const memberPath = (id: string) => `/members/${encodeURIComponent(id)}`;
 export const threadPath = (id: string) => `/threads/${encodeURIComponent(id)}`;
 
 /** The id the cursor lands on after `key` (`j` down, `k` up) among `ids`, newest first. */

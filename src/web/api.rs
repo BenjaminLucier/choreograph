@@ -1,6 +1,7 @@
-//! The console's read-only JSON routes besides the stream: one message with its receipts, and one
-//! thread (spec section 12). camelCase fields, and errors as `application/problem+json` with a
-//! stable `code`: an id nobody has is a 404, never an empty answer.
+//! The console's read-only JSON routes besides the stream: one message with its receipts, one
+//! thread, and one member (spec section 12). camelCase fields, and errors as
+//! `application/problem+json` with a stable `code`: an id nobody has is a 404, never an empty
+//! answer.
 //!
 //! The operator sees everything, so nothing here filters by who may read what. How far a message
 //! got with each member is [`delivery::receipts_of`], the same rule an author's `read` uses.
@@ -8,16 +9,24 @@
 
 use std::sync::Arc;
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use axum::extract::{Path, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use jiff::Timestamp;
 use serde::Serialize;
+use sqlx::Connection as _;
 
 use crate::app::AppState;
 use crate::delivery::{self, Acknowledgement, Receipt};
 use crate::message::{self, Message};
+use crate::{follow, member, status};
+
+/// How many pending and sent messages a member shows; the rest are a count.
+const MEMBER_MESSAGES: i64 = 50;
 
 /// A message in full, as the inspector shows it.
 #[derive(Debug, Serialize)]
@@ -54,6 +63,42 @@ pub(super) struct Thread {
     id: String,
     /// Oldest first, by the order they were stored in.
     messages: Vec<ThreadMessage>,
+}
+
+/// What a member's inbox holds, counted without changing it: unlike the `inbox` its own responses
+/// carry, looking marks nothing seen.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub(super) struct InboxCounts {
+    /// Messages for the member that no response of its has carried yet.
+    new: i64,
+    /// Messages for the member it has not acknowledged; the member's `pending` list holds the
+    /// newest of them.
+    pending: i64,
+    /// For each followed tag with any, the public messages since the member's last `read`.
+    following: BTreeMap<String, i64>,
+}
+
+/// One member as the inspector shows it. No token, and no hash of one.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MemberDetail {
+    id: String,
+    name: Option<String>,
+    authority: bool,
+    #[cfg_attr(test, ts(type = "string | null"))]
+    last_seen: Option<Timestamp>,
+    status: Vec<String>,
+    /// The tags it follows, in order.
+    follows: Vec<String>,
+    inbox: InboxCounts,
+    /// Messages for it it has not acknowledged, newest first, at most the first 50 of
+    /// `inbox.pending`.
+    pending: Vec<Message>,
+    /// What it sent, private ones included, newest first, at most 50.
+    sent: Vec<Message>,
 }
 
 /// An RFC 9457 problem. Clients match on `code`, never on `title` or `detail`.
@@ -187,4 +232,38 @@ pub(super) async fn thread(
         })
         .collect();
     Ok(json(&Thread { id, messages }))
+}
+
+/// `GET /api/members/{id}`.
+pub(super) async fn member(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let mut conn = app.pool.acquire().await.map_err(anyhow::Error::from)?;
+    // One transaction, so what is counted and what is listed are the same moment.
+    let mut tx = conn.begin().await.map_err(anyhow::Error::from)?;
+    let Some(found) = member::get(&mut tx, &id).await? else {
+        return Err(ApiError::NotFound {
+            code: "member_not_found",
+            title: "No such member",
+            detail: format!("there is no member {id}; it may have been removed"),
+        });
+    };
+    let inbox = InboxCounts {
+        new: delivery::unseen_count(&mut tx, &id).await?,
+        pending: delivery::pending_count(&mut tx, &id).await?,
+        following: delivery::following_counts(&mut tx, &id).await?,
+    };
+    let detail = MemberDetail {
+        status: status::of(&mut tx, &id).await?,
+        follows: follow::of(&mut tx, &id).await?,
+        pending: message::pending_newest(&mut tx, &id, MEMBER_MESSAGES).await?,
+        sent: message::sent_by(&mut tx, &id, MEMBER_MESSAGES).await?,
+        inbox,
+        id: found.id,
+        name: found.name,
+        authority: found.authority,
+        last_seen: found.last_seen,
+    };
+    Ok(json(&detail))
 }
