@@ -94,7 +94,7 @@ async fn list(conn: &mut SqliteConnection, json: bool) -> Result<()> {
 }
 
 async fn remove(conn: &mut SqliteConnection, id: &str) -> Result<()> {
-    if !member::remove(conn, id).await? {
+    if !member::remove(conn, Clock::System.now(), id).await? {
         bail!("no member {id}");
     }
     done(&format!("Removed {id}"))

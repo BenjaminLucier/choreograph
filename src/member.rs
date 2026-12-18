@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use serde::Serialize;
-use sqlx::SqliteConnection;
+use sqlx::{Acquire as _, SqliteConnection};
 
 use crate::credential::{self, Token};
 
@@ -59,9 +59,23 @@ pub(crate) async fn add(
     name: Option<&str>,
     authority: bool,
 ) -> Result<(Member, Token)> {
+    add_with(conn, now, name, authority, credential::new_id).await
+}
+
+/// [`add`] with the id generator given, so a test can force a collision.
+async fn add_with(
+    conn: &mut SqliteConnection,
+    now: Timestamp,
+    name: Option<&str>,
+    authority: bool,
+    mut new_id: impl FnMut() -> Result<String>,
+) -> Result<(Member, Token)> {
     let name = name.map(check_name).transpose()?;
     for _ in 0..ATTEMPTS {
-        let id = credential::new_id()?;
+        let id = new_id()?;
+        if is_taken(conn, &id).await? {
+            continue;
+        }
         let token = Token::generate()?;
         let hash = token.hash();
         let inserted = sqlx::query!(
@@ -94,6 +108,19 @@ pub(crate) async fn add(
     bail!("couldn't find an unused id after {ATTEMPTS} tries")
 }
 
+/// Whether `id` was ever someone's: a member's, a removed member's, or the author of a message.
+async fn is_taken(conn: &mut SqliteConnection, id: &str) -> Result<bool> {
+    sqlx::query_scalar!(
+        r#"select exists (select 1 from "member" where "id" = $1)
+               or exists (select 1 from "retired_member_id" where "id" = $1)
+               or exists (select 1 from "message" where "author_id" = $1) as "taken!: bool""#,
+        id
+    )
+    .fetch_one(conn)
+    .await
+    .context("checking the id")
+}
+
 /// Every member, oldest first. Ordered by the instant, not the stored text, whose fractional
 /// digits vary in length.
 pub(crate) async fn list(conn: &mut SqliteConnection) -> Result<Vec<Member>> {
@@ -116,13 +143,26 @@ pub(crate) async fn list(conn: &mut SqliteConnection) -> Result<Vec<Member>> {
         .collect())
 }
 
-/// Removes a member; whether there was one.
-pub(crate) async fn remove(conn: &mut SqliteConnection, id: &str) -> Result<bool> {
+/// Removes a member and retires its id, so no later member is given it; whether there was one.
+pub(crate) async fn remove(conn: &mut SqliteConnection, now: Timestamp, id: &str) -> Result<bool> {
+    let mut tx = conn.begin().await.context("removing the member")?;
     let done = sqlx::query!(r#"delete from "member" where "id" = $1"#, id)
-        .execute(conn)
+        .execute(&mut *tx)
         .await
         .context("removing the member")?;
-    Ok(done.rows_affected() > 0)
+    let removed = done.rows_affected() > 0;
+    if removed {
+        sqlx::query!(
+            r#"insert into "retired_member_id" ("id", "retired_at") values ($1, $2)"#,
+            id,
+            now.to_sqlx()
+        )
+        .execute(&mut *tx)
+        .await
+        .context("retiring the id")?;
+    }
+    tx.commit().await.context("removing the member")?;
+    Ok(removed)
 }
 
 /// Replaces a member's token with a new one, which stops the old one working. `None` when there
@@ -227,11 +267,12 @@ pub(crate) async fn id_for_token(
 
 #[cfg(test)]
 mod tests {
+    use jiff_sqlx::ToSqlx as _;
     use sqlx::SqlitePool;
 
     use super::{
-        Member, NAME_CHARS, add, check_name, get, id_for_token, list, remove, rotate_token,
-        set_authority, set_name, touch,
+        Member, NAME_CHARS, add, add_with, check_name, get, id_for_token, list, remove,
+        rotate_token, set_authority, set_name, touch,
     };
     use crate::clock::Clock;
     use crate::credential::Token;
@@ -279,10 +320,10 @@ mod tests {
         let now = Clock::frozen("2026-12-17T10:00:00Z").now();
         let (member, token) = add(&mut conn, now, None, false).await.unwrap();
 
-        assert!(remove(&mut conn, &member.id).await.unwrap());
+        assert!(remove(&mut conn, now, &member.id).await.unwrap());
 
         assert_eq!(id_for_token(&mut conn, &token).await.unwrap(), None);
-        assert!(!remove(&mut conn, &member.id).await.unwrap());
+        assert!(!remove(&mut conn, now, &member.id).await.unwrap());
     }
 
     #[sqlx::test]
@@ -359,5 +400,48 @@ mod tests {
             .collect();
 
         assert_eq!(ids, [b.id, c.id, a.id]);
+    }
+
+    #[sqlx::test]
+    async fn a_new_member_never_gets_a_removed_members_id(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let now = Clock::frozen("2026-12-17T10:00:00Z").now();
+        let (gone, _) = add(&mut conn, now, None, false).await.unwrap();
+        assert!(remove(&mut conn, now, &gone.id).await.unwrap());
+
+        // A generator that offers the removed id first, then a fresh one.
+        let mut offers = vec!["m_zzzzzz".to_owned(), gone.id.clone()];
+        let (new, _) = add_with(&mut conn, now, None, false, || {
+            Ok(offers.pop().expect("an id is left"))
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(new.id, "m_zzzzzz");
+        assert_ne!(new.id, gone.id);
+    }
+
+    #[sqlx::test]
+    async fn a_new_member_never_gets_the_id_of_a_removed_author_of_messages(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let now = Clock::frozen("2026-12-17T10:00:00Z").now();
+        // As if the retired list were lost: only the message remembers the author.
+        sqlx::query!(
+            r#"insert into "message" ("id", "author_id", "short", "sent_at")
+               values ('msg_0000000000', 'm_aaaaaa', 's', $1)"#,
+            now.to_sqlx()
+        )
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+
+        let mut offers = vec!["m_bbbbbb".to_owned(), "m_aaaaaa".to_owned()];
+        let (new, _) = add_with(&mut conn, now, None, false, || {
+            Ok(offers.pop().expect("an id is left"))
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(new.id, "m_bbbbbb");
     }
 }

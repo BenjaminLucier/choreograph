@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "select exists (select 1 from \"member\" where \"id\" = $1)\n               or exists (select 1 from \"retired_member_id\" where \"id\" = $1)\n               or exists (select 1 from \"message\" where \"author_id\" = $1) as \"taken!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "taken!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1efe4c66e40127b3ff609219355c4df22bc5a199b892044d312c3b0093c21865"
+}

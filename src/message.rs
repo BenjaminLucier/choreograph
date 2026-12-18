@@ -584,7 +584,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(member::remove(&mut conn, &author.id).await.unwrap());
+        assert!(member::remove(&mut conn, now, &author.id).await.unwrap());
 
         let stored = recent(&mut conn, 10).await.unwrap();
         assert_eq!(stored.len(), 1);
