@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "pragma auto_vacuum",
+  "describe": {
+    "columns": [
+      {
+        "name": "auto_vacuum",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "49fed456f6f717095675577f849ac1f9bbe6a88ed3e1360d8712a3be618f48b4"
+}

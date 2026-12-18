@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "pragma auto_vacuum = incremental",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "b996b4c618794d0a1f538730489d7ed273b7f7dafdd3721a97a5259bd0aa2116"
+}

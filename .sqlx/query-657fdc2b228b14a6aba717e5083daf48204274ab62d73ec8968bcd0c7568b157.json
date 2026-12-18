@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "vacuum",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "657fdc2b228b14a6aba717e5083daf48204274ab62d73ec8968bcd0c7568b157"
+}
