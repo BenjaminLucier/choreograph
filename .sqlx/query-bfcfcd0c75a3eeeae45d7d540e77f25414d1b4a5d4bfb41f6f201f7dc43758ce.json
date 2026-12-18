@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "select m.\"id\", d.\"member_id\", r.\"name\", m.\"sent_at\" as \"sent_at: jiff_sqlx::Timestamp\",\n                  d.\"seen_at\" as \"seen_at: jiff_sqlx::Timestamp\",\n                  d.\"acknowledged_at\" as \"acknowledged_at: jiff_sqlx::Timestamp\",\n                  d.\"emoji\",\n                  (select x.\"sent_at\" from \"message\" x\n                   where x.\"thread_id\" = m.\"thread_id\" and x.\"author_id\" = d.\"member_id\"\n                     and x.\"seq\" > m.\"seq\"\n                   order by x.\"seq\" limit 1) as \"replied_at?: jiff_sqlx::Timestamp\"\n           from \"message\" m\n           join \"delivery\" d on d.\"message_seq\" = m.\"seq\"\n           left join \"member\" r on r.\"id\" = d.\"member_id\"\n           where m.\"author_id\" = $1 and m.\"id\" in (select \"value\" from json_each($2))\n           order by m.\"id\", d.\"member_id\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "member_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "delivery",
+            "name": "member_id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "member",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "sent_at: jiff_sqlx::Timestamp",
+        "ordinal": 3,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "sent_at"
+          }
+        }
+      },
+      {
+        "name": "seen_at: jiff_sqlx::Timestamp",
+        "ordinal": 4,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "delivery",
+            "name": "seen_at"
+          }
+        }
+      },
+      {
+        "name": "acknowledged_at: jiff_sqlx::Timestamp",
+        "ordinal": 5,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "delivery",
+            "name": "acknowledged_at"
+          }
+        }
+      },
+      {
+        "name": "emoji",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "delivery",
+            "name": "emoji"
+          }
+        }
+      },
+      {
+        "name": "replied_at?: jiff_sqlx::Timestamp",
+        "ordinal": 7,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "sent_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "bfcfcd0c75a3eeeae45d7d540e77f25414d1b4a5d4bfb41f6f201f7dc43758ce"
+}

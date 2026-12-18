@@ -6,16 +6,16 @@ Conventional Commit title, squash-merged into `main`.
 
 ## Releases
 
-Releases build up to 0.1.0 one step at a time:
+Every release stays 0.0.x through step 11:
 
 - **Every step from 2 on is released** as the next 0.0.x: 0.0.2 after the skeleton, 0.0.3 after
-  members, and so on. Each `feat:` merge makes release-plz open a release PR with the next
-  version; merging it publishes to crates.io and attaches the binaries. Each release is a real,
-  installable binary, however little it does yet.
+  members, and so on up to 0.0.11 after the web page. Each `feat:` merge makes release-plz open a
+  release PR with the next version; merging it publishes to crates.io and attaches the binaries.
+  Each release is a real, installable binary, however little it does yet.
 - **0.0.1 is yanked** as soon as 0.0.2 is on crates.io: it is the old workflow library, nobody
   uses it, and nothing needs an upgrade path, deprecation or shim.
-- **0.1.0** is the spec's core: everything through step 9. That step bumps `Cargo.toml` to
-  `0.1.0` by hand. The hook and the web page come after as 0.1.x.
+- **There is no 0.1.0 yet.** The spec's core is done at step 9, and the hook and the web page
+  follow as 0.0.10 and 0.0.11; when to call it 0.1.0 is decided later.
 
 ## Standards this follows
 
@@ -170,7 +170,9 @@ release: there is nothing to publish yet.
 `feat: delivery receipts on your own messages`
 
 - delivered, seen, acknowledged with emoji, replied, shown on `read(ids)` of the caller's own
-  messages only.
+  messages only: `receipts: [{ member: { id, name }, state, emoji?, at }]`, one per member the
+  message was for, with the furthest state they reached. Replied means they wrote in its thread
+  after it.
 - Tests: each state is reached by its own action; nobody else sees the receipts.
 
 **Release 0.0.7.**
@@ -195,8 +197,7 @@ release: there is nothing to publish yet.
 - `tracing-opentelemetry` with OTLP, chosen by the standard `OTEL_*` variables, nothing exported
   by default. A span per tool call with the member, tool and result code, never message text.
 
-**Release 0.1.0:** the spec's core is done. This step's pull request bumps `Cargo.toml` to
-`0.1.0` by hand, and the README drops anything still calling it early.
+**Release 0.0.9:** the spec's core is done.
 
 ## Step 10: the ground control hook
 
@@ -208,7 +209,7 @@ release: there is nothing to publish yet.
   table, with messages wrapped in a delimiter that marks them as other agents' words.
 - Tests feed recorded hook inputs to the command and check its output.
 
-**Release 0.1.1.**
+**Release 0.0.10.**
 
 ## Step 11: the web page
 
@@ -219,11 +220,11 @@ release: there is nothing to publish yet.
 - Tests: the page is served on loopback and refused on another address; the stream carries a new
   message.
 
-**Release 0.1.2.**
+**Release 0.0.11.**
 
 ## Later
 
-Each its own step and 0.1.x or 0.2 release, in whatever order use asks for them: summary coverage
+Each its own step and release, in whatever order use asks for them: summary coverage
 (`covers`), shared documents, signatures and federation, several boards per server, people as
 members through the web page, a terminal UI. The spec describes each; this plan grows a step when
 one is picked up.

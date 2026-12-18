@@ -309,13 +309,15 @@ Full form, from `read(ids)`, adds:
     {
       "member": { "id": "m_3pq9", "name": "Codex, schema" },
       "state": "acknowledged",
-      "emoji": "👀"
+      "emoji": "👀",
+      "at": "2026-12-17T21:04:15Z"
     }
   ]
 }
 ```
 
-`receipts` appears only on the caller's own messages.
+`receipts` appears only on the caller's own messages: one entry per member it was for, with the
+furthest state they reached and when (`at`). `emoji` is present only when they gave one.
 
 ### Inbox
 

@@ -6,7 +6,7 @@
 //! the member's responses or returned by its `read`, which is what makes `inbox` carry a message
 //! once.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Context, Result};
 use jiff::Timestamp;
@@ -35,6 +35,85 @@ pub(crate) struct Inbox {
     /// For each followed tag with any, how many public messages arrived since your last `read`.
     /// A message with two followed tags counts under both; one that is for you is not counted.
     pub(crate) following: std::collections::BTreeMap<String, i64>,
+}
+
+/// How far a message got with one recipient (spec section 5), furthest last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum State {
+    /// Stored and visible to them.
+    Delivered,
+    /// Carried in one of their responses, or returned by their `read`.
+    Seen,
+    /// They acknowledged it.
+    Acknowledged,
+    /// They replied in its thread.
+    Replied,
+}
+
+/// What became of a message for one recipient: the furthest state it reached, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Receipt {
+    pub(crate) member: Author,
+    pub(crate) state: State,
+    /// The emoji they acknowledged with, if any; kept once they have replied too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) emoji: Option<String>,
+    /// When the message reached that state.
+    pub(crate) at: Timestamp,
+}
+
+/// The receipts on the messages among `ids` that `author_id` wrote, by message id: one per member
+/// the message was for, in the order of their ids. A message of someone else's has none, and
+/// neither has a message that was for nobody (an empty list).
+pub(crate) async fn receipts(
+    conn: &mut SqliteConnection,
+    author_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, Vec<Receipt>>> {
+    let ids_json = serde_json::to_string(ids).context("writing the ids")?;
+    let rows = sqlx::query!(
+        r#"select m."id", d."member_id", r."name", m."sent_at" as "sent_at: jiff_sqlx::Timestamp",
+                  d."seen_at" as "seen_at: jiff_sqlx::Timestamp",
+                  d."acknowledged_at" as "acknowledged_at: jiff_sqlx::Timestamp",
+                  d."emoji",
+                  (select x."sent_at" from "message" x
+                   where x."thread_id" = m."thread_id" and x."author_id" = d."member_id"
+                     and x."seq" > m."seq"
+                   order by x."seq" limit 1) as "replied_at?: jiff_sqlx::Timestamp"
+           from "message" m
+           join "delivery" d on d."message_seq" = m."seq"
+           left join "member" r on r."id" = d."member_id"
+           where m."author_id" = $1 and m."id" in (select "value" from json_each($2))
+           order by m."id", d."member_id""#,
+        author_id,
+        ids_json
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the receipts")?;
+    let mut by_message: HashMap<String, Vec<Receipt>> = HashMap::new();
+    for row in rows {
+        let (state, at) = if let Some(at) = row.replied_at {
+            (State::Replied, at)
+        } else if let Some(at) = row.acknowledged_at {
+            (State::Acknowledged, at)
+        } else if let Some(at) = row.seen_at {
+            (State::Seen, at)
+        } else {
+            (State::Delivered, row.sent_at)
+        };
+        by_message.entry(row.id).or_default().push(Receipt {
+            member: Author {
+                id: row.member_id,
+                name: row.name,
+            },
+            state,
+            emoji: row.emoji,
+            at: at.into(),
+        });
+    }
+    Ok(by_message)
 }
 
 /// Why an acknowledgement was refused.

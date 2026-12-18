@@ -25,6 +25,7 @@ use sqlx::SqliteConnection;
 
 use crate::config::Limits;
 use crate::credential;
+use crate::delivery::{self, Receipt};
 use crate::follow;
 use crate::group;
 use crate::member::Member;
@@ -72,6 +73,10 @@ pub(crate) struct FullMessage {
     pub(crate) full: Option<String>,
     /// The members the message mentions, in the order of their ids; a removed member has no name.
     pub(crate) mentions: Vec<Author>,
+    /// How far the message got with each member it was for, only on the caller's own messages
+    /// (spec section 5); `None`, and absent, on anyone else's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) receipts: Option<Vec<Receipt>>,
 }
 
 /// What `send` returns: the stored message, and the mentions that named nobody.
@@ -717,7 +722,7 @@ pub(crate) async fn full(
         ids_json,
         member_id
     )
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await
     .context("reading the mentions")?
     {
@@ -726,17 +731,21 @@ pub(crate) async fn full(
             name: row.name,
         });
     }
+    let mut receipts = delivery::receipts(&mut *conn, member_id, ids).await?;
     let mut by_id = HashMap::new();
     for row in rows {
+        let own = row.author_id == member_id;
         let message = row.into_message()?;
         let full = texts.get(&message.id).cloned();
         let mentions = mentions.remove(&message.id).unwrap_or_default();
+        let receipts = own.then(|| receipts.remove(&message.id).unwrap_or_default());
         by_id.insert(
             message.id.clone(),
             FullMessage {
                 message,
                 full,
                 mentions,
+                receipts,
             },
         );
     }
@@ -875,6 +884,8 @@ pub(crate) async fn catch_up(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use sqlx::SqlitePool;
 
     use jiff::Timestamp;
@@ -1549,6 +1560,53 @@ mod tests {
             ids(&pending(&mut conn, &c.id).await.unwrap()),
             [from_a.id.as_str()]
         );
+    }
+
+    #[sqlx::test]
+    async fn a_recipient_who_replies_anywhere_in_the_thread_has_replied_and_keeps_its_emoji(
+        pool: SqlitePool,
+    ) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b, c) = (
+            member(&pool, "a").await,
+            member(&pool, "b").await,
+            member(&pool, "c").await,
+        );
+        let root = sent(&mut conn, &a, &private(&a, &[&b, &c], "root", &[]))
+            .await
+            .message;
+        let from_c = sent(&mut conn, &c, &reply(&c, &root.id, "c")).await.message;
+        delivery::acknowledge(
+            &mut conn,
+            now(),
+            &b.id,
+            std::slice::from_ref(&root.id),
+            Some("👀"),
+        )
+        .await
+        .unwrap();
+        // `b` answers `c`, not the root, and is still shown as having replied to the root.
+        sent(&mut conn, &b, &reply(&b, &from_c.id, "b")).await;
+
+        let ids = vec![root.id.clone(), from_c.id.clone()];
+        let found = full(&mut conn, &a.id, &ids).await.unwrap();
+
+        let states: BTreeMap<_, _> = found[0]
+            .receipts
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|r| (r.member.id.as_str(), (r.state, r.emoji.as_deref())))
+            .collect();
+        assert_eq!(
+            states,
+            BTreeMap::from([
+                (b.id.as_str(), (delivery::State::Replied, Some("👀"))),
+                (c.id.as_str(), (delivery::State::Replied, None)),
+            ])
+        );
+        // `c`'s own message was for `a` and `b`; `a` didn't write it, so no receipts.
+        assert!(found[1].receipts.is_none());
     }
 
     #[sqlx::test]
