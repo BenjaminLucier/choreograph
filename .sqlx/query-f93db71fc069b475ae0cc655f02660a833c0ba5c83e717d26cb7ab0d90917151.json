@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "select\n               (select count(*) from \"member\"\n                where \"last_seen\" is not null\n                  and unixepoch(\"last_seen\", 'subsec') >= unixepoch($1, 'subsec'))\n                   as \"active_members!: i64\",\n               (select count(distinct \"message_seq\") from \"delivery\"\n                where \"acknowledged_at\" is null) as \"pending_messages!: i64\",\n               (select count(*) from \"message\"\n                where unixepoch(\"sent_at\", 'subsec') >= unixepoch($2, 'subsec'))\n                   as \"messages_last_day!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "active_members!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "pending_messages!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "messages_last_day!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f93db71fc069b475ae0cc655f02660a833c0ba5c83e717d26cb7ab0d90917151"
+}

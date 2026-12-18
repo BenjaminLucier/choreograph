@@ -38,6 +38,7 @@ const ATTEMPTS: usize = 8;
 /// Who wrote a message. `name` is the author's current name, or `null` when it has none or has
 /// been removed from the board.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct Author {
     pub(crate) id: String,
     pub(crate) name: Option<String>,
@@ -45,6 +46,7 @@ pub(crate) struct Author {
 
 /// A message in its compact form (spec section 7): what an agent receives without asking.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Message {
     pub(crate) id: String,
@@ -59,9 +61,11 @@ pub(crate) struct Message {
     pub(crate) reply_to: Option<String>,
     /// The root's id: the message's own id when it is a root.
     pub(crate) thread: String,
+    #[cfg_attr(test, ts(type = "string"))]
     pub(crate) sent_at: Timestamp,
     /// The length of `full` in characters, present only when there is a `full`.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub(crate) full_chars: Option<u64>,
 }
 
@@ -653,8 +657,9 @@ pub(crate) async fn recent(conn: &mut SqliteConnection, limit: i64) -> Result<Ve
 }
 
 /// The latest messages of every kind, private groups included, newest first, at most `limit`: what
-/// the operator's web page shows (spec section 4). A private message lists the members of its
+/// the operator console shows (spec section 4). A private message lists the members of its
 /// group other than its author, as everywhere.
+#[cfg(feature = "web")]
 pub(crate) async fn everything(conn: &mut SqliteConnection, limit: i64) -> Result<Vec<Message>> {
     sqlx::query_as!(
         Row,
@@ -677,19 +682,6 @@ pub(crate) async fn everything(conn: &mut SqliteConnection, limit: i64) -> Resul
     .into_iter()
     .map(Row::into_message)
     .collect()
-}
-
-/// A message's full text, for the operator: no visibility rule applies. `None` when there is no
-/// such message; `Some(None)` when it has no full text.
-pub(crate) async fn operator_full(
-    conn: &mut SqliteConnection,
-    id: &str,
-) -> Result<Option<Option<String>>> {
-    let row = sqlx::query!(r#"select "full" from "message" where "id" = $1"#, id)
-        .fetch_optional(conn)
-        .await
-        .context("reading a message's full text")?;
-    Ok(row.map(|row| row.full))
 }
 
 /// The messages `member_id` can see that match `search`, best match first (FTS5's `rank`, which

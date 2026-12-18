@@ -1,6 +1,16 @@
-//! The operator's web page, through the binary: served on loopback only, and a live stream that
-//! sees every message, private ones included, and never a token.
+//! The operator console, through the binary: its embedded files served with the right caching
+//! and policy on loopback only, and a live stream that sees every message, private ones included,
+//! and never a token.
 
+#![cfg_attr(
+    not(feature = "web"),
+    expect(
+        dead_code,
+        reason = "most of this file tests the console, which is compiled out"
+    )
+)]
+
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Stdio};
@@ -12,7 +22,9 @@ use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::{RoleClient, ServiceExt};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "web")]
+use serde_json::json;
 use tempfile::TempDir;
 
 mod common;
@@ -105,20 +117,41 @@ impl Board {
 
     /// A `GET` with the given `Host`: the whole reply, headers and body.
     fn get(&self, path: &str, host: &str) -> String {
-        let mut stream = self.request(path, host);
+        self.get_with(path, host, &[])
+    }
+
+    /// A `GET` with the given `Host` and extra headers.
+    fn get_with(&self, path: &str, host: &str, headers: &[(&str, &str)]) -> String {
+        let mut stream = self.open("GET", path, host, headers);
+        let mut reply = Vec::new();
+        let _ = stream.read_to_end(&mut reply);
+        String::from_utf8_lossy(&reply).into_owned()
+    }
+
+    /// A request with another method, and no body.
+    fn send(&self, method: &str, path: &str, host: &str) -> String {
+        let mut stream = self.open(method, path, host, &[("Content-Length", "0")]);
         let mut reply = Vec::new();
         let _ = stream.read_to_end(&mut reply);
         String::from_utf8_lossy(&reply).into_owned()
     }
 
     fn request(&self, path: &str, host: &str) -> TcpStream {
+        self.open("GET", path, host, &[])
+    }
+
+    fn open(&self, method: &str, path: &str, host: &str, headers: &[(&str, &str)]) -> TcpStream {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
+        let mut extra = String::new();
+        for (name, value) in headers {
+            let _ = write!(extra, "{name}: {value}\r\n");
+        }
         write!(
             stream,
-            "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{extra}Connection: close\r\n\r\n"
         )
         .unwrap();
         stream
@@ -128,10 +161,10 @@ impl Board {
         format!("127.0.0.1:{}", self.port)
     }
 
-    /// Opens `/events` and waits for its snapshot.
+    /// Opens `/api/events` and waits for its snapshot.
     fn watch(&self) -> Stream {
         let mut stream = Stream {
-            reader: BufReader::new(self.request("/events", &self.local())),
+            reader: BufReader::new(self.request("/api/events", &self.local())),
             seen: String::new(),
         };
         stream.wait_for("\"type\":\"snapshot\"");
@@ -146,7 +179,7 @@ impl Drop for Board {
     }
 }
 
-/// An open `/events` stream and everything read from it so far.
+/// An open `/api/events` stream and everything read from it so far.
 struct Stream {
     reader: BufReader<TcpStream>,
     seen: String,
@@ -190,33 +223,143 @@ async fn call(client: &Client, tool: &str, arguments: Value) -> Value {
     result.structured_content.unwrap()
 }
 
+/// The header `name` of a raw reply, lower-cased, or `None`.
+fn header(reply: &str, name: &str) -> Option<String> {
+    let head = reply.split("\r\n\r\n").next()?;
+    head.lines().skip(1).find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name)
+            .then(|| value.trim().to_owned())
+    })
+}
+
+/// The body of a raw reply.
+fn body(reply: &str) -> &str {
+    reply.split_once("\r\n\r\n").map_or("", |(_, body)| body)
+}
+
+/// The `/assets/…` paths of the build with this extension, from the files on disk.
+fn built_assets(extension: &str) -> Vec<String> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/dist/assets");
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|entry| {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            name.ends_with(&format!(".{extension}"))
+                .then(|| format!("/assets/{name}"))
+        })
+        .collect()
+}
+
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
+                      connect-src 'self'; img-src 'self' data:; font-src 'self'; \
+                      base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+#[cfg(feature = "web")]
 #[test]
-fn the_page_is_served_on_loopback_with_a_policy_that_allows_nothing_external() {
+fn the_console_is_served_on_loopback_with_a_policy_that_allows_nothing_external() {
     let board = Board::start("127.0.0.1:0");
     let reply = board.get("/", &board.local());
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
-    assert!(reply.to_lowercase().contains("content-type: text/html"));
-    assert!(
-        reply
-            .to_lowercase()
-            .contains("content-security-policy: default-src 'none'")
+    assert_eq!(
+        header(&reply, "content-type").as_deref(),
+        Some("text/html; charset=utf-8")
     );
-    assert!(reply.contains("<title>choreography</title>"));
+    assert_eq!(
+        header(&reply, "content-security-policy").as_deref(),
+        Some(POLICY)
+    );
+    assert!(!POLICY.contains("unsafe"));
+    assert_eq!(header(&reply, "cache-control").as_deref(), Some("no-store"));
+    assert!(body(&reply).contains("<title>choreography</title>"));
     // A name that points here is fine; a name someone else controls is not (DNS rebinding).
     assert!(board.get("/", "localhost:4790").starts_with("HTTP/1.1 200"));
-    assert!(board.get("/", "evil.example").starts_with("HTTP/1.1 404"));
-    assert!(
-        board
-            .get("/events", "evil.example")
-            .starts_with("HTTP/1.1 404")
-    );
-    assert!(
-        board
-            .get("/messages/msg_0000000000", "evil.example")
-            .starts_with("HTTP/1.1 404")
-    );
+    for path in [
+        "/",
+        "/api/events",
+        "/assets/anything.js",
+        "/members/m_7c2k3d",
+    ] {
+        let reply = board.get(path, "evil.example");
+        assert!(reply.starts_with("HTTP/1.1 404"), "{path}: {reply}");
+    }
 }
 
+#[cfg(feature = "web")]
+#[test]
+fn hashed_files_are_cached_for_a_year_and_other_files_are_revalidated() {
+    let board = Board::start("127.0.0.1:0");
+    // The page loads a script, which loads the rest; both kinds are hashed.
+    assert!(body(&board.get("/", &board.local())).contains("/assets/"));
+    for (extension, content_type) in [
+        ("js", "text/javascript; charset=utf-8"),
+        ("css", "text/css; charset=utf-8"),
+    ] {
+        let path = built_assets(extension)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("the build has no .{extension} file"));
+        let reply = board.get(&path, &board.local());
+        assert!(reply.starts_with("HTTP/1.1 200"), "{path}: {reply}");
+        assert_eq!(
+            header(&reply, "content-type").as_deref(),
+            Some(content_type)
+        );
+        assert_eq!(
+            header(&reply, "cache-control").as_deref(),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert_eq!(
+            header(&reply, "content-security-policy").as_deref(),
+            Some(POLICY)
+        );
+        let etag = header(&reply, "etag").expect("a hashed file has an ETag");
+        assert!(etag.starts_with('"') && etag.len() == 66, "{etag}");
+        // The same validator comes back as "not modified", with no body.
+        let again = board.get_with(&path, &board.local(), &[("If-None-Match", &etag)]);
+        assert!(again.starts_with("HTTP/1.1 304"), "{again}");
+        assert_eq!(body(&again), "");
+    }
+    // A file that isn't hashed is checked again each time, never cached blindly.
+    let theme = board.get("/theme.js", &board.local());
+    assert!(theme.starts_with("HTTP/1.1 200"), "{theme}");
+    assert_eq!(header(&theme, "cache-control").as_deref(), Some("no-cache"));
+    assert!(header(&theme, "etag").is_some());
+}
+
+#[cfg(feature = "web")]
+#[test]
+fn every_page_path_gets_index_html_but_a_missing_file_or_api_route_is_a_404() {
+    let board = Board::start("127.0.0.1:0");
+    let index = body(&board.get("/", &board.local())).to_owned();
+    for path in [
+        "/members/m_7c2k3d",
+        "/messages/msg_7c2k3d4f5g",
+        "/threads/x?tag=a",
+        "/nowhere",
+    ] {
+        let reply = board.get(path, &board.local());
+        assert!(reply.starts_with("HTTP/1.1 200"), "{path}: {reply}");
+        assert_eq!(body(&reply), index, "{path}");
+        assert_eq!(header(&reply, "cache-control").as_deref(), Some("no-store"));
+    }
+    for path in [
+        "/assets/missing-1a2b3c.js",
+        "/missing.css",
+        "/api/nothing",
+        "/api",
+        "/mcp/x",
+    ] {
+        let reply = board.get(path, &board.local());
+        assert!(reply.starts_with("HTTP/1.1 404"), "{path}: {reply}");
+        assert!(!body(&reply).contains("<title>"), "{path}");
+    }
+    // Only reading: anything but GET and HEAD is refused.
+    let post = board.send("POST", "/members/m_7c2k3d", &board.local());
+    assert!(post.starts_with("HTTP/1.1 405"), "{post}");
+}
+
+#[cfg(feature = "web")]
 #[test]
 fn bound_to_another_address_only_mcp_and_health_are_served() {
     let board = Board::start("0.0.0.0:0");
@@ -226,12 +369,19 @@ fn bound_to_another_address_only_mcp_and_health_are_served() {
             .get("/health", &board.local())
             .starts_with("HTTP/1.1 200")
     );
-    for path in ["/", "/events", "/messages/msg_0000000000"] {
+    for path in [
+        "/",
+        "/api/events",
+        "/assets/anything.js",
+        "/members/m_7c2k3d",
+        "/theme.js",
+    ] {
         let reply = board.get(path, &board.local());
         assert!(reply.starts_with("HTTP/1.1 404"), "{path}: {reply}");
     }
 }
 
+#[cfg(feature = "web")]
 #[tokio::test]
 async fn the_stream_carries_what_members_do_and_every_private_message_and_no_token() {
     let board = Board::start("127.0.0.1:0");
@@ -318,15 +468,54 @@ async fn the_stream_carries_what_members_do_and_every_private_message_and_no_tok
     }
     assert!(!stream.seen.to_lowercase().contains("token"));
     assert!(!later.seen.to_lowercase().contains("token"));
-
-    // The full text is fetched on demand, for any message.
-    let reply = board.get(&format!("/messages/{public_id}"), &board.local());
-    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
-    assert!(reply.contains(r#""full":"the long text""#), "{reply}");
-    let none = board.get("/messages/msg_0000000000", &board.local());
-    assert!(none.starts_with("HTTP/1.1 404"));
 }
 
+#[cfg(feature = "web")]
+#[tokio::test]
+async fn the_snapshot_has_the_overview_and_the_stream_keeps_it_current() {
+    let board = Board::start("127.0.0.1:0");
+    let sender = board.add_member("sender");
+    let receiver = board.add_member("receiver");
+    let quiet = board.add_member("never connects");
+    let first = board.watch();
+    assert_eq!(
+        first.events()[0]["overview"],
+        json!({ "activeMembers": 0, "pendingMessages": 0, "messagesLastDay": 0 })
+    );
+
+    let a = board.connect(&sender.token).await;
+    let b = board.connect(&receiver.token).await;
+    call(&a, "send", json!({ "short": "for everyone" })).await;
+    let private = call(
+        &a,
+        "send",
+        json!({ "short": "for you", "to": [receiver.id.clone()] }),
+    )
+    .await;
+    let private_id = private["id"].as_str().unwrap().to_owned();
+
+    // Two members made requests, two messages were sent, one is waiting on its reader.
+    let mut stream = board.watch();
+    let overview = stream.events()[0]["overview"].clone();
+    assert_eq!(
+        overview,
+        json!({ "activeMembers": 2, "pendingMessages": 1, "messagesLastDay": 2 })
+    );
+
+    // Acknowledging it changes the numbers, and the stream says so without being asked.
+    call(&b, "acknowledge", json!({ "ids": [private_id] })).await;
+    stream.wait_for("\"pendingMessages\":0");
+    let latest = stream
+        .events()
+        .into_iter()
+        .rfind(|event| event["type"] == "overview")
+        .expect("an overview event");
+    assert_eq!(latest["overview"]["pendingMessages"], 0);
+    assert_eq!(latest["overview"]["activeMembers"], 2);
+    assert!(!stream.seen.contains(&quiet.token));
+}
+
+#[cfg(feature = "web")]
 #[cfg(unix)]
 #[test]
 fn the_stream_ends_when_the_server_is_stopped() {
@@ -349,4 +538,25 @@ fn the_stream_ends_when_the_server_is_stopped() {
         std::thread::sleep(Duration::from_millis(25));
     };
     assert!(status.success());
+}
+
+#[cfg(not(feature = "web"))]
+#[test]
+fn without_the_web_feature_only_mcp_and_health_are_served_even_on_loopback() {
+    let board = Board::start("127.0.0.1:0");
+    assert!(
+        board
+            .get("/health", &board.local())
+            .starts_with("HTTP/1.1 200")
+    );
+    for path in [
+        "/",
+        "/api/events",
+        "/assets/anything.js",
+        "/members/m_7c2k3d",
+        "/theme.js",
+    ] {
+        let reply = board.get(path, &board.local());
+        assert!(reply.starts_with("HTTP/1.1 404"), "{path}: {reply}");
+    }
 }

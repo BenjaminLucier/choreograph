@@ -14,7 +14,7 @@ pub(crate) struct AppState {
     pub(crate) clock: Clock,
     pub(crate) limits: Limits,
     pub(crate) limiter: Limiter,
-    /// What the operator's web page is told as it happens.
+    /// What the operator console is told as it happens.
     pub(crate) events: Events,
 }
 

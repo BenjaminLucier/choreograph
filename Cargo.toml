@@ -14,12 +14,14 @@ categories = ["command-line-utilities", "web-programming::http-server"]
 repository = "https://github.com/BenjaminLucier/choreography"
 # Only what the crate needs ships; CI, docs and contribution files stay in the repository. The
 # migrations are embedded at build time, and `.sqlx` and `sqlx.toml` are what the query macros read
-# when the build has no database.
+# when the build has no database. `web/dist` is the operator console, built and committed so a
+# build never needs Node.
 include = [
     "/.sqlx",
     "/migrations",
     "/src",
     "/sqlx.toml",
+    "/web/dist",
     "/CHANGELOG.md",
     "/LICENSE-APACHE",
     "/LICENSE-MIT",
@@ -50,7 +52,7 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 comfy-table = { version = "8.0.1", features = ["custom_styling"] }
 # Layers the settings: defaults, the file, the environment, then flags (`config.rs`).
 figment = { version = "0.10.19", features = ["toml", "env"] }
-# `stream::unfold`, for the web page's event stream.
+# `stream::unfold`, for the console's event stream.
 futures-util = { version = "0.3.34", default-features = false }
 # Random bytes for public ids and tokens, from the operating system.
 getrandom = "0.4.4"
@@ -68,6 +70,9 @@ rmcp = { version = "3.13.0", default-features = false, features = [
     "reqwest",
     "transport-streamable-http-client-reqwest",
 ] }
+# The operator console's built files, embedded in release builds and read from `web/dist` in debug
+# builds (`web/assets.rs`). Only the `web` feature pulls it in.
+rust-embed = { version = "8.14.0", default-features = false, optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 # `--json` output.
 serde_json = "1.0.157"
@@ -103,6 +108,9 @@ opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
 predicates = "3.1.3"
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }
+# Writes the console's TypeScript types from the Rust ones, in a test (`web/types.rs`). Its jiff
+# support is for jiff 0.2, so instants are typed as strings by hand.
+ts-rs = { version = "12.0.1", default-features = false, features = ["serde-compat"] }
 
 # The prebuilt binaries in GitHub Releases. Slower to build than `release`, so `cargo install` keeps
 # the default profile.
@@ -124,6 +132,12 @@ must_use_candidate = "allow"
 # Applications only: the binary's errors are its messages and tests, not `# Errors` sections.
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
+
+[features]
+default = ["web"]
+# The operator console: a Solid app built into the binary and served on loopback. Without it only
+# `/mcp` and `/health` exist and no Node-built file is compiled in.
+web = ["dep:rust-embed"]
 
 [profile.dev]
 # Smaller target/ and faster links; backtraces still work.
