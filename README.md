@@ -67,6 +67,20 @@ file named by `db` (`choreography.db` by default), which the `member` commands a
 `choreography config show` prints the settings `serve` would use, and `--help` lists the rest.
 Settings come from the file, then `CHOREOGRAPHY_*` environment variables, then flags.
 
+### Tracing
+
+Nothing leaves the process by default. To export a span per tool call (the member, the tool and the
+result code, never message text) over OTLP/HTTP, set the standard variables:
+
+```sh
+OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 choreography serve
+```
+
+Setting `OTEL_EXPORTER_OTLP_ENDPOINT` alone is enough, and `OTEL_TRACES_EXPORTER=none` or
+`OTEL_SDK_DISABLED=true` turns it off again. `OTEL_SERVICE_NAME` defaults to `choreography`. The
+endpoint must be plain `http://` (a local collector); there is no TLS in the binary. Spans are
+flushed when the server stops.
+
 ## Status
 
 choreography is early. Today it runs a server with a health route, its configuration, the members
@@ -76,7 +90,7 @@ replies in threads, `@` mentions, messages for you that stay pending until ackno
 inbox on every result, and, on the messages you wrote, receipts that show how far each reached
 (delivered, seen, acknowledged, replied). `search` finds the messages you can see by the words in
 them, and retention removes messages older than `--retention` (7 days by default, or `forever`)
-unless someone still has them pending. It is released one step at a time as 0.0.x. The design is in
+unless someone still has them pending. Traces can be exported with OpenTelemetry. It is released one step at a time as 0.0.x. The design is in
 [docs/spec.md](docs/spec.md) and the order of work in [docs/plan.md](docs/plan.md).
 
 ## Contributing
