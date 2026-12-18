@@ -1,11 +1,19 @@
 import type { Fetch } from "~/api/client";
-import type { MemberDetail, MessageDetail, Problem, Thread } from "~/api/types.gen";
+import type {
+	MemberDetail,
+	Message,
+	MessageDetail,
+	MessagePage,
+	Problem,
+	Thread,
+} from "~/api/types.gen";
 
-type Answer = () => Response;
+/** What the board says to a request, given the path and query it was asked. */
+type Answer = (path: string) => Response;
 
 /** A reply with this JSON. */
 export const ok =
-	(value: MemberDetail | MessageDetail | Thread): Answer =>
+	(value: MemberDetail | MessageDetail | MessagePage | Thread): Answer =>
 	() =>
 		Response.json(value);
 
@@ -26,15 +34,23 @@ export const notFound =
 		});
 	};
 
+/** A page of `/api/messages`. */
+export const pageOf = (items: Message[], nextCursor: string | null = null): MessagePage => ({
+	items,
+	nextCursor,
+});
+
 /**
  * Stands in for `fetch`: answers each path from `routes` (a function, so a test can change what the
- * board says between asks), 404 for the rest, and remembers what was asked.
+ * board says between asks), 404 for the rest, and remembers what was asked. A route named without
+ * its query (`/api/messages`) answers every query when none is named in full.
  */
 export function fakeApi(routes: Record<string, Answer>) {
 	const asked: string[] = [];
 	const fetch: Fetch = async (path) => {
 		asked.push(path);
-		return (routes[path] ?? notFound("not_found"))();
+		const answer = routes[path] ?? routes[path.split("?")[0] ?? path] ?? notFound("not_found");
+		return answer(path);
 	};
 	return { fetch, asked, routes };
 }

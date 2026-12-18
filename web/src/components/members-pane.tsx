@@ -3,6 +3,7 @@ import { useLocation } from "@solidjs/router";
 import { createMemo, For, Show } from "solid-js";
 import type { MemberView } from "~/api/types.gen";
 import { useConsole } from "~/board/console-context";
+import { useFilterSearch } from "~/board/filters";
 import { byRecentlySeen, isActive } from "~/board/members";
 import { memberPath, parseSelection } from "~/board/selection";
 import { Badge } from "~/ui/badge";
@@ -63,6 +64,7 @@ export function Unreachable() {
 
 function MemberCard(props: { member: MemberView }) {
 	const { now } = useConsole();
+	const search = useFilterSearch();
 	const location = useLocation();
 	const active = () => isActive(props.member, now());
 	const inspected = createMemo(() => {
@@ -81,7 +83,7 @@ function MemberCard(props: { member: MemberView }) {
 				</Show>
 				<span class="min-w-0 flex-1 truncate font-semibold">
 					<a
-						href={memberPath(props.member.id)}
+						href={memberPath(props.member.id) + search()}
 						aria-current={inspected() ? "true" : undefined}
 						class="after:absolute after:inset-0 hover:underline focus-visible:underline"
 					>

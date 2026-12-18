@@ -2,6 +2,7 @@ import MessagesSquare from "@lucide/solid/icons/messages-square";
 import { createMemo, For, Show } from "solid-js";
 import type { MessageDetail, Receipt, ReceiptState } from "~/api/types.gen";
 import { useConsole } from "~/board/console-context";
+import { useFilterSearch } from "~/board/filters";
 import { messagePath, threadPath } from "~/board/selection";
 import { Badge } from "~/ui/badge";
 import { InspectorFrame } from "./inspector-frame";
@@ -38,6 +39,7 @@ export function MessageInspector(props: { id: string }) {
 
 function MessageView(props: { detail: () => MessageDetail }) {
 	const { nameOf } = useConsole();
+	const search = useFilterSearch();
 	const detail = () => props.detail();
 	return (
 		<div class="flex flex-col gap-4">
@@ -84,7 +86,10 @@ function MessageView(props: { detail: () => MessageDetail }) {
 						<>
 							<dt class="text-ink-muted">Reply to</dt>
 							<dd>
-								<a href={messagePath(replyTo())} class="font-mono text-xs text-accent underline">
+								<a
+									href={messagePath(replyTo()) + search()}
+									class="font-mono text-xs text-accent underline"
+								>
 									{replyTo()}
 								</a>
 							</dd>
@@ -98,7 +103,7 @@ function MessageView(props: { detail: () => MessageDetail }) {
 			</dl>
 
 			<a
-				href={threadPath(detail().thread)}
+				href={threadPath(detail().thread) + search()}
 				class="inline-flex items-center gap-1.5 self-start rounded-md border border-line-strong px-2.5 py-1 text-sm hover:bg-tint"
 			>
 				<MessagesSquare class="size-4" aria-hidden="true" />

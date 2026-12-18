@@ -1,4 +1,5 @@
 import type { JSX } from "@solidjs/web";
+import { useFilterSearch } from "~/board/filters";
 import { memberPath } from "~/board/selection";
 import { cx } from "~/ui/cx";
 
@@ -13,9 +14,10 @@ export interface MemberLinkProps {
  * area, so it takes the click that is on the name and the card takes the rest.
  */
 export function MemberLink(props: MemberLinkProps) {
+	const search = useFilterSearch();
 	return (
 		<a
-			href={memberPath(props.id)}
+			href={memberPath(props.id) + search()}
 			class={cx("relative z-10 hover:underline focus-visible:underline", props.class)}
 		>
 			{props.children}

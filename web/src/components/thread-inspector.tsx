@@ -4,6 +4,7 @@ import Lock from "@lucide/solid/icons/lock";
 import { createMemo, For, Show } from "solid-js";
 import type { Thread, ThreadMessage } from "~/api/types.gen";
 import { useConsole } from "~/board/console-context";
+import { useFilterSearch } from "~/board/filters";
 import { messagePath } from "~/board/selection";
 import { InspectorFrame } from "./inspector-frame";
 import { Time } from "./time";
@@ -44,6 +45,7 @@ function ThreadView(props: { thread: () => Thread }) {
 
 function ThreadItem(props: { message: ThreadMessage }) {
 	const { nameOf } = useConsole();
+	const search = useFilterSearch();
 	const message = () => props.message;
 	return (
 		<li class="relative rounded-md border border-line bg-surface p-3 hover:border-line-strong">
@@ -74,7 +76,7 @@ function ThreadItem(props: { message: ThreadMessage }) {
 			</div>
 			<p class="mt-1.5 text-pretty whitespace-pre-wrap [overflow-wrap:anywhere]">
 				<a
-					href={messagePath(message().id)}
+					href={messagePath(message().id) + search()}
 					class="after:absolute after:inset-0 hover:underline focus-visible:underline"
 				>
 					{message().short}

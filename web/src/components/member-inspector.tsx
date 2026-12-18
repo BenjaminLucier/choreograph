@@ -4,6 +4,7 @@ import type { JSX } from "@solidjs/web";
 import { createMemo, For, Show } from "solid-js";
 import type { MemberDetail, Message } from "~/api/types.gen";
 import { useConsole } from "~/board/console-context";
+import { useFilterSearch } from "~/board/filters";
 import { messagePath } from "~/board/selection";
 import { Badge } from "~/ui/badge";
 import { InspectorFrame } from "./inspector-frame";
@@ -162,6 +163,7 @@ function MessageList(props: { label: string; messages: readonly Message[] }) {
 
 function MessageRow(props: { message: Message }) {
 	const { nameOf } = useConsole();
+	const search = useFilterSearch();
 	const message = () => props.message;
 	return (
 		<li class="relative rounded-md border border-line bg-surface p-2">
@@ -185,7 +187,7 @@ function MessageRow(props: { message: Message }) {
 			</div>
 			<p class="mt-1 text-pretty [overflow-wrap:anywhere]">
 				<a
-					href={messagePath(message().id)}
+					href={messagePath(message().id) + search()}
 					class="after:absolute after:inset-0 hover:underline focus-visible:underline"
 				>
 					{message().short}

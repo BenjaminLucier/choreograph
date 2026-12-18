@@ -2,6 +2,7 @@ import X from "@lucide/solid/icons/x";
 import type { JSX } from "@solidjs/web";
 import { Errored, Loading, Show } from "solid-js";
 import { ApiError } from "~/api/client";
+import { useFilterSearch } from "~/board/filters";
 import { ErrorState, LoadingLine } from "~/ui/states";
 import { Pane } from "./pane";
 
@@ -19,10 +20,11 @@ export interface InspectorFrameProps {
  * can fail said plainly. A retry asks again from scratch.
  */
 export function InspectorFrame(props: InspectorFrameProps) {
+	const search = useFilterSearch();
 	return (
 		<Pane title={props.title}>
 			<a
-				href="/"
+				href={`/${search()}`}
 				title="Close (Esc)"
 				class="mb-3 inline-flex items-center gap-1 rounded text-xs text-ink-muted hover:text-ink"
 			>
