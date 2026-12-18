@@ -79,13 +79,23 @@ async fn run(pool: SqlitePool, clock: Clock, keep: Duration, shutdown: Cancellat
 fn report(removed: Removed, keep: Duration) {
     let Removed { messages, groups } = removed;
     let older = Retention::For(keep);
+    let (m, g) = (plural(messages, "message"), plural(groups, "private group"));
     tracing::info!(
         target: "activity",
         tool = "retention",
         messages,
         groups,
-        "board  retention removed {messages} messages and {groups} private groups past {older}"
+        "board  retention removed {m} and {g} past {older}"
     );
+}
+
+/// `1 message`, `2 messages`.
+fn plural(count: u64, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }
 
 /// The instant before which a message has aged out, or `None` when `keep` reaches back past what
@@ -177,7 +187,7 @@ mod tests {
     use sqlx::{SqliteConnection, SqlitePool};
     use tokio_util::sync::CancellationToken;
 
-    use super::{Removed, cutoff, pass, start};
+    use super::{Removed, cutoff, pass, plural, start};
     use crate::clock::Clock;
     use crate::config::{Limits, Retention};
     use crate::delivery;
@@ -282,6 +292,13 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn the_retention_line_says_one_message_and_several_messages() {
+        assert_eq!(plural(0, "private group"), "0 private groups");
+        assert_eq!(plural(1, "message"), "1 message");
+        assert_eq!(plural(2, "message"), "2 messages");
     }
 
     #[test]
