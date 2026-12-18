@@ -1,6 +1,7 @@
 //! The console's read-only JSON routes besides the stream: one message with its receipts, one
-//! thread, and one member (spec section 12). camelCase fields, and errors as `application/problem+json` with a
-//! stable `code`: an id nobody has is a 404, never an empty answer.
+//! thread, and one member (spec section 12). camelCase fields, and errors as
+//! `application/problem+json` with a stable `code`: an id nobody has is a 404, never an empty
+//! answer.
 //!
 //! The operator sees everything, so nothing here filters by who may read what. How far a message
 //! got with each member is [`delivery::receipts_of`], the same rule an author's `read` uses.

@@ -1,11 +1,11 @@
 import type { Fetch } from "~/api/client";
-import type { MessageDetail, Problem, Thread } from "~/api/types.gen";
+import type { MemberDetail, MessageDetail, Problem, Thread } from "~/api/types.gen";
 
 type Answer = () => Response;
 
 /** A reply with this JSON. */
 export const ok =
-	(value: MessageDetail | Thread): Answer =>
+	(value: MemberDetail | MessageDetail | Thread): Answer =>
 	() =>
 		Response.json(value);
 

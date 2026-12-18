@@ -5,6 +5,7 @@ import { useConsole } from "~/board/console-context";
 import { messagePath, threadPath } from "~/board/selection";
 import { Badge } from "~/ui/badge";
 import { InspectorFrame } from "./inspector-frame";
+import { MemberLink } from "./member-link";
 import { Time } from "./time";
 
 const stateLabels: Record<ReceiptState, string> = {
@@ -43,7 +44,9 @@ function MessageView(props: { detail: () => MessageDetail }) {
 			<dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5">
 				<dt class="text-ink-muted">From</dt>
 				<dd class="[overflow-wrap:anywhere]">
-					<span class="font-semibold">{nameOf(detail().from.id, detail().from.name)}</span>{" "}
+					<MemberLink id={detail().from.id} class="font-semibold text-accent">
+						{nameOf(detail().from.id, detail().from.name)}
+					</MemberLink>{" "}
 					<code class="font-mono text-xs text-ink-faint">{detail().from.id}</code>
 				</dd>
 				<dt class="text-ink-muted">Sent</dt>
@@ -57,7 +60,11 @@ function MessageView(props: { detail: () => MessageDetail }) {
 							<ul class="flex flex-wrap gap-1">
 								<For each={to()}>
 									{(id) => (
-										<li class="rounded border border-line-strong px-1.5 py-px">{nameOf(id)}</li>
+										<li>
+											<MemberLink id={id} class="rounded border border-line-strong px-1.5 py-px">
+												{nameOf(id)}
+											</MemberLink>
+										</li>
 									)}
 								</For>
 							</ul>

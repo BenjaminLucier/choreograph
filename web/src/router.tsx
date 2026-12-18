@@ -4,7 +4,7 @@ import { InspectorPane } from "~/components/inspector-pane";
 import { Shell } from "./app";
 
 /**
- * Every page path (`/`, `/messages/{id}`, `/threads/{id}`, and later `/members/{id}`) is this one console: the
+ * Every page path (`/`, `/messages/{id}`, `/threads/{id}`, `/members/{id}`) is this one console: the
  * server answers all of them with `index.html`. The routed component is the inspector.
  */
 const Router = createRouter({ routes: [{ path: "*", component: InspectorPane }] });

@@ -1,4 +1,10 @@
-import type { MemberView, Message, MessageDetail, StreamEvent } from "~/api/types.gen";
+import type {
+	MemberDetail,
+	MemberView,
+	Message,
+	MessageDetail,
+	StreamEvent,
+} from "~/api/types.gen";
 
 export const ada: MemberView = {
 	id: "m_aaaaaa",
@@ -46,4 +52,16 @@ export function detail(
 	extra: Partial<MessageDetail> = {},
 ): MessageDetail {
 	return { ...message(id, short), full: null, receipts: [], ...extra };
+}
+
+/** A member as `/api/members/{id}` sends it: nothing pending, nothing sent. */
+export function memberDetail(member: MemberView, extra: Partial<MemberDetail> = {}): MemberDetail {
+	return {
+		...member,
+		follows: [],
+		inbox: { new: 0, pending: 0, following: {} },
+		pending: [],
+		sent: [],
+		...extra,
+	};
 }
