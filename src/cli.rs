@@ -133,21 +133,30 @@ pub(crate) enum ConfigAction {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum HookAction {
-    /// Print the settings that connect a tool to the board.
+    /// Print the settings that connect a tool to the board; changes no file.
     Install { tool: HookTool },
+    /// The hook itself, run by Claude Code with the event's JSON on stdin.
+    ///
+    /// Reads `CHOREOGRAPHY_TOKEN` (the member's token) and `CHOREOGRAPHY_URL` (default
+    /// `http://127.0.0.1:4790/mcp`) from the environment, and `CHOREOGRAPHY_URGENT_TAGS` (default
+    /// urgent). Never fails the session: if the board can't be reached it prints nothing.
+    ClaudeCode { event: HookEvent },
+}
+
+/// The Claude Code events the hook answers, as the `hook claude-code` argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum HookEvent {
+    /// Each turn: the messages pending for the member.
+    UserPromptSubmit,
+    /// Before an edit: a reminder to set a status.
+    PreToolUse,
+    /// After a tool call: urgent messages, and what work was done.
+    PostToolUse,
+    /// Before stopping: ask for a report, once.
+    Stop,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub(crate) enum HookTool {
     ClaudeCode,
-}
-
-impl Command {
-    /// What the user typed, for "isn't built yet", or `None` for a command that works.
-    pub(crate) fn unbuilt(&self) -> Option<&'static str> {
-        match self {
-            Self::Serve(_) | Self::Config { .. } | Self::Member(_) => None,
-            Self::Hook { .. } => Some("hook install"),
-        }
-    }
 }
