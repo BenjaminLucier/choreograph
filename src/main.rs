@@ -2,6 +2,8 @@
 
 mod cli;
 mod config;
+mod serve;
+mod telemetry;
 mod theme;
 
 use std::io::{self, Write};
@@ -29,7 +31,6 @@ async fn main() -> ExitCode {
     }
 }
 
-#[expect(clippy::unused_async, reason = "serve will await")]
 async fn run(cli: Cli) -> Result<()> {
     if let Some(name) = cli.command.unbuilt() {
         bail!("{name} isn't built yet");
@@ -37,8 +38,9 @@ async fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Config { action } => config_command(&action, &cli.config),
         Command::Serve(flags) => {
-            let _config = Config::load(&cli.config, &flags)?;
-            bail!("serve isn't built yet")
+            let config = Config::load(&cli.config, &flags)?;
+            telemetry::init(config.log_format)?;
+            serve::run(&config).await
         }
         Command::Member { .. } | Command::Hook { .. } => unreachable!("reported as unbuilt"),
     }
