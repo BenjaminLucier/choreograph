@@ -33,9 +33,8 @@ use clap::Parser;
 use crate::cli::{Cli, Command, ConfigAction};
 use crate::config::Config;
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run(Cli::parse()).await {
+fn main() -> ExitCode {
+    match execute(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         // A closed pipe, as in `choreography config show | head`, isn't an error: the reader has
         // what it wanted.
@@ -48,17 +47,34 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(cli: Cli) -> Result<()> {
+/// Runs the command. Logging and tracing start before the async runtime does (the trace exporter's
+/// HTTP client has its own thread), and the traces are flushed after it has stopped.
+fn execute(cli: Cli) -> Result<()> {
     if let Some(name) = cli.command.unbuilt() {
         bail!("{name} isn't built yet");
     }
+    let mut telemetry = None;
+    let mut serving = None;
+    if let Command::Serve(flags) = &cli.command {
+        let config = Config::load(&cli.config, flags)?;
+        telemetry = Some(telemetry::init(config.log_format)?);
+        serving = Some(config);
+    }
+    let result = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("starting the async runtime")
+        .and_then(|runtime| runtime.block_on(run(cli, serving)));
+    if let Some(telemetry) = telemetry {
+        telemetry.shutdown();
+    }
+    result
+}
+
+async fn run(cli: Cli, serving: Option<Config>) -> Result<()> {
     match cli.command {
         Command::Config { action } => config_command(&action, &cli.config),
-        Command::Serve(flags) => {
-            let config = Config::load(&cli.config, &flags)?;
-            telemetry::init(config.log_format)?;
-            serve::run(&config).await
-        }
+        Command::Serve(_) => serve::run(&serving.expect("loaded before the runtime")).await,
         Command::Member(args) => member_command::run(&args, &cli.config).await,
         Command::Hook { .. } => unreachable!("reported as unbuilt"),
     }

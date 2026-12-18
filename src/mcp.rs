@@ -27,6 +27,7 @@ use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 
 use crate::app::AppState;
 use crate::auth::Caller;
@@ -35,7 +36,7 @@ use crate::delivery::{self, AckError};
 use crate::follow;
 use crate::member::{self, Member, NameError};
 use crate::message::{self, CheckError, Following, FullMessage, Message, SendError, Sent};
-use crate::{search, status};
+use crate::{search, status, telemetry};
 
 /// What the server tells every agent that connects: section 8 of `docs/spec.md`, word for word, in
 /// `instructions.md` (a file, so no line is longer than the column limit). A test keeps the two the
@@ -338,18 +339,23 @@ impl Board {
         detail: String,
         work: impl AsyncFnOnce(&Member) -> Result<T, ToolError>,
     ) -> Result<CallToolResult, ErrorData> {
-        let member = match self.caller(parts).await {
-            Ok(member) => member,
-            Err(error) => return finish(None, tool, &detail, Err::<T, _>(error)),
-        };
-        let result = match self.app.limiter.take(&member.id, Instant::now()) {
-            Ok(()) => match work(&member).await {
-                Ok(value) => self.with_inbox(&member, value).await,
-                Err(error) => Err(error),
-            },
-            Err(wait) => Err(ToolError::RateLimited(wait)),
-        };
-        finish(Some(&member), tool, &detail, result)
+        // The span is what `finish` records the member and the result on.
+        async {
+            let member = match self.caller(parts).await {
+                Ok(member) => member,
+                Err(error) => return finish(None, tool, &detail, Err::<T, _>(error)),
+            };
+            let result = match self.app.limiter.take(&member.id, Instant::now()) {
+                Ok(()) => match work(&member).await {
+                    Ok(value) => self.with_inbox(&member, value).await,
+                    Err(error) => Err(error),
+                },
+                Err(wait) => Err(ToolError::RateLimited(wait)),
+            };
+            finish(Some(&member), tool, &detail, result)
+        }
+        .instrument(telemetry::call_span(tool))
+        .await
     }
 
     /// `value`, a JSON object, with the member's `inbox` added (spec section 5).
@@ -777,6 +783,8 @@ fn activity(member: Option<&Member>, tool: &str, detail: &str, outcome: &str) {
     );
     let detail = one_line(detail, DETAIL_CHARS);
     let id = member.map_or("unknown", |member| member.id.as_str());
+    // The span carries the same three facts and no detail: that is where an agent's words are.
+    telemetry::record_call(member.map(|member| member.id.as_str()), outcome);
     tracing::info!(
         target: "activity",
         member = id,
@@ -802,8 +810,14 @@ fn one_line(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{INSTRUCTIONS, ToolError, check_status, one_line};
+    use jiff::Timestamp;
+    use opentelemetry_sdk::trace::SpanData;
+    use serde_json::json;
+
+    use super::{INSTRUCTIONS, ToolError, check_status, finish, one_line};
     use crate::config::Limits;
+    use crate::member::Member;
+    use crate::telemetry;
 
     /// Section 8's quoted block in the spec, without the `> `.
     fn spec_instructions() -> String {
@@ -872,5 +886,68 @@ mod tests {
         assert_eq!(one_line("a\nb\r\n2026 forged", 100), "a b  2026 forged");
         assert_eq!(one_line("abcdefghij", 5), "abcd…");
         assert_eq!(one_line("abcde", 5), "abcde");
+    }
+
+    /// The one span `call` exported, as (name, attribute) pairs.
+    fn exported(call: impl FnOnce()) -> Vec<(String, String)> {
+        let (subscriber, exporter, _provider) = telemetry::testing::subscriber();
+        tracing::subscriber::with_default(subscriber, call);
+        let spans: Vec<SpanData> = exporter.get_finished_spans().unwrap();
+        assert_eq!(spans.len(), 1, "{spans:?}");
+        assert_eq!(spans[0].name, "tool_call");
+        spans[0]
+            .attributes
+            .iter()
+            .map(|kv| (kv.key.to_string(), kv.value.to_string()))
+            .collect()
+    }
+
+    fn member() -> Member {
+        Member {
+            id: "m_7c2k".to_owned(),
+            name: Some("Claude Code, billing".to_owned()),
+            authority: false,
+            created_at: Timestamp::UNIX_EPOCH,
+            last_seen: None,
+        }
+    }
+
+    #[test]
+    fn a_call_span_has_the_member_the_tool_and_the_result_and_no_text() {
+        let secret = "SECRET message text";
+        let attributes = exported(|| {
+            let _span = telemetry::call_span("send").entered();
+            let _ = finish(Some(&member()), "send", secret, Ok(json!({})));
+        });
+        let get = |key: &str| {
+            attributes
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(get("tool"), Some("send"));
+        assert_eq!(get("member"), Some("m_7c2k"));
+        assert_eq!(get("result"), Some("ok"));
+        for (name, value) in &attributes {
+            assert!(
+                !value.contains("SECRET") && !value.contains("Claude Code"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_call_span_has_its_error_code_and_no_text() {
+        let attributes = exported(|| {
+            let _span = telemetry::call_span("read").entered();
+            let refused = ToolError::NotVisible("msg_x is private text".to_owned());
+            let _ = finish::<()>(Some(&member()), "read", "msg_x", Err(refused));
+        });
+        assert!(attributes.contains(&("result".to_owned(), "not_visible".to_owned())));
+        assert!(
+            attributes
+                .iter()
+                .all(|(_, value)| !value.contains("private text"))
+        );
     }
 }
