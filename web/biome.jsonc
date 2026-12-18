@@ -1,0 +1,58 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+	"files": {
+		"includes": [
+			"**",
+			// Generated or not ours: name each, with why.
+			// The build, committed so the binary can embed it.
+			"!dist",
+			// Written by `cargo test` (src/web/types.rs), which compares it byte for byte.
+			"!src/api/types.gen.ts"
+		]
+	},
+	"formatter": { "lineWidth": 100 },
+	// Prose and config are wrapped by hand (conventions/references/formatting.md).
+	"markdown": { "formatter": { "enabled": false } },
+	"yaml": { "formatter": { "enabled": false } },
+	"css": { "parser": { "tailwindDirectives": true } },
+	"linter": {
+		"rules": {
+			"preset": "recommended",
+			"complexity": {
+				// noPropertyAccessFromIndexSignature (tsconfig) requires the bracket form this rewrites.
+				"useLiteralKeys": "off"
+			},
+			"correctness": { "noUnusedVariables": "error" },
+			"style": {
+				"noNonNullAssertion": "error",
+				// Icons one file each: Vite doesn't pre-bundle a Solid package, so the barrel is
+				// ~1,600 modules for every page and test file that touches it
+				// (typescript/references/ui.md). Its types are fine.
+				"noRestrictedImports": {
+					"level": "error",
+					"options": {
+						"paths": {
+							"@lucide/solid": {
+								"message": "Import each icon from @lucide/solid/icons/<name>.",
+								"allowImportNames": ["LucideIcon", "LucideProps"]
+							},
+							"@lucide/solid/icons": "Import each icon from @lucide/solid/icons/<name>."
+						}
+					}
+				},
+				"useFilenamingConvention": {
+					"level": "error",
+					"options": { "filenameCases": ["kebab-case"], "requireAscii": true }
+				}
+			}
+		}
+	},
+	"overrides": [
+		{
+			// A test asserts what it just set up; `!` there is the assertion, not a guess.
+			"includes": ["**/*.test.ts", "**/*.test.tsx"],
+			"linter": { "rules": { "style": { "noNonNullAssertion": "off" } } }
+		}
+	]
+}

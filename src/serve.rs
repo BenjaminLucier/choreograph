@@ -13,7 +13,9 @@ use tokio_util::sync::CancellationToken;
 use crate::app::AppState;
 use crate::clock::Clock;
 use crate::config::Config;
-use crate::{auth, db, mcp, retention, web};
+#[cfg(feature = "web")]
+use crate::web;
+use crate::{auth, db, mcp, retention};
 
 /// Serves until Ctrl-C, then finishes the requests in flight.
 pub(crate) async fn run(config: &Config) -> Result<()> {
@@ -36,12 +38,7 @@ pub(crate) async fn run(config: &Config) -> Result<()> {
         config.retention,
         streams.clone(),
     );
-    if web::serves(addr.ip()) {
-        tracing::info!("web page at http://{addr}/");
-    } else {
-        tracing::info!("not bound to a loopback address: only /mcp is served, with no web page");
-    }
-    let router = router(app, streams.clone(), web::serves(addr.ip()));
+    let router = router(&app, &streams, addr);
     axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
@@ -65,19 +62,32 @@ pub(crate) async fn run(config: &Config) -> Result<()> {
     Ok(())
 }
 
-/// The routes. The web page is only part of them when the server is bound to a loopback address
-/// (`web_page`, from [`web::serves`]); elsewhere it is absent, not merely refused.
-fn router(app: Arc<AppState>, streams: CancellationToken, web_page: bool) -> Router {
+/// The routes. The operator console is only part of them when the server is bound to a loopback
+/// address (`addr`, see [`web::serves`]); elsewhere it is absent, not merely refused. Without the
+/// `web` feature it is never there.
+fn router(
+    app: &Arc<AppState>,
+    streams: &CancellationToken,
+    #[cfg_attr(
+        not(feature = "web"),
+        expect(unused_variables, reason = "only the console needs the address")
+    )]
+    addr: SocketAddr,
+) -> Router {
     let mcp = Router::new()
-        .route_service("/mcp", mcp::service(Arc::clone(&app), streams.clone()))
+        .route_service("/mcp", mcp::service(Arc::clone(app), streams.clone()))
         // Only `/mcp` asks for a token: an unknown path is a plain 404, not a 401.
-        .route_layer(from_fn_with_state(Arc::clone(&app), auth::bearer));
+        .route_layer(from_fn_with_state(Arc::clone(app), auth::bearer));
     let router = Router::new()
         .route("/health", get(|| async { "ok" }))
         .merge(mcp);
-    if web_page {
-        router.merge(web::routes(app, streams))
-    } else {
-        router
+    #[cfg(feature = "web")]
+    {
+        if web::serves(addr.ip()) {
+            tracing::info!("operator console at http://{addr}/");
+            return router.merge(web::routes(Arc::clone(app), streams.clone()));
+        }
+        tracing::info!("not bound to a loopback address: only /mcp is served, with no console");
     }
+    router
 }

@@ -1,0 +1,40 @@
+import type { MemberView, Message, StreamEvent } from "~/api/types.gen";
+
+export const ada: MemberView = {
+	id: "m_aaaaaa",
+	name: "Ada, billing",
+	authority: true,
+	lastSeen: null,
+	status: ["editing src/billing"],
+};
+
+export const grace: MemberView = {
+	id: "m_bbbbbb",
+	name: "Grace, schema",
+	authority: false,
+	lastSeen: null,
+	status: [],
+};
+
+/** A message from Ada, sent `minutes` ago. */
+export function message(id: string, short: string, minutes = 3, extra: Partial<Message> = {}) {
+	return {
+		id,
+		from: { id: ada.id, name: ada.name },
+		short,
+		tags: [],
+		to: null,
+		replyTo: null,
+		thread: id,
+		sentAt: Temporal.Now.instant().subtract({ minutes }).toString(),
+		...extra,
+	} satisfies Message;
+}
+
+export function snapshot(
+	members: MemberView[],
+	messages: Message[],
+	overview = { activeMembers: 1, pendingMessages: 2, messagesLastDay: 3 },
+): StreamEvent {
+	return { type: "snapshot", members, messages, overview };
+}

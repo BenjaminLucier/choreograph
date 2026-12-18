@@ -1,62 +1,49 @@
-//! The operator's web page: a live, read-only view of the board (spec sections 4 and 12).
+//! The operator console: a live, read-only view of the board (spec section 12).
 //!
 //! It sees everything, private groups included, and has no sign-in, so it is only served to the
 //! operator's own machine, by two rules that both must hold:
 //!
 //! 1. [`serves`]: the routes exist only when `serve` is bound to a loopback address. Bound to
-//!    `0.0.0.0` or any other address, `/`, `/events` and `/messages/{id}` aren't there (404) and
-//!    only `/mcp` is served.
+//!    `0.0.0.0` or any other address, `/`, its pages and `/api/` aren't there (404) and only
+//!    `/mcp` and `/health` are served.
 //! 2. [`permitted`]: each request must come from a loopback peer (read from the connection, never
 //!    from a header) and carry a loopback `Host` (`localhost`, `127.0.0.1`, `[::1]`), which stops a
 //!    web page in the operator's browser from reading the board through DNS rebinding. Anything
-//!    else is answered 404, as if the page didn't exist.
+//!    else is answered 404, as if the console didn't exist.
 //!
 //! A reverse proxy on the same machine connects from loopback, so it would pass rule 2: don't put
-//! one in front of a board with the page on.
+//! one in front of a board with the console on.
 //!
-//! Every message and member the page shows reaches it through [`Event`]s: a snapshot first, then
-//! each event as it happens. A member's token is never part of either.
+//! The console is a Solid app built into `web/dist` and embedded by [`assets`]; what it shows
+//! reaches it through [`stream`]: a snapshot first, then each event as it happens. A member's
+//! token is never part of either.
 
-use std::convert::Infallible;
+mod assets;
+mod overview;
+mod stream;
+#[cfg(test)]
+mod types;
+
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
 use axum::Router;
-use axum::extract::{ConnectInfo, Path, Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::StatusCode;
+use axum::http::header::HOST;
 use axum::middleware::{self, Next};
-use axum::response::sse::{Event as Frame, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use futures_util::stream::{self, Stream};
-use jiff::Timestamp;
-use serde::Serialize;
-use tokio::sync::broadcast::error::RecvError;
+use axum::routing::{any, get};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::AppState;
-use crate::events::Event;
-use crate::{member, message, status};
 
-/// The page, with its style and script inline: nothing else is fetched.
-const PAGE: &str = include_str!("web/index.html");
-
-/// How many of the latest messages the snapshot holds.
-const SNAPSHOT_MESSAGES: i64 = 200;
-
-/// What a page may load: itself, and no more. The script and style are inline; the stream and the
-/// full texts come from the same origin.
-const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; \
-                      connect-src 'self'; base-uri 'none'; form-action 'none'";
-
-/// Whether the page is served at all when `serve` is bound to `bound`.
+/// Whether the console is served at all when `serve` is bound to `bound`.
 pub(crate) fn serves(bound: IpAddr) -> bool {
     bound.to_canonical().is_loopback()
 }
 
-/// Whether a request from `peer` with this `Host` header may see the page.
+/// Whether a request from `peer` with this `Host` header may see the console.
 pub(crate) fn permitted(peer: IpAddr, host: Option<&str>) -> bool {
     peer.to_canonical().is_loopback() && host.is_some_and(loopback_host)
 }
@@ -80,17 +67,19 @@ fn loopback_host(host: &str) -> bool {
             .is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
-/// The page's routes, behind the loopback rule.
+/// The console's routes, behind the loopback rule: `/api/events`, the files in `web/dist`, and
+/// `index.html` for any other page path, so a reload on `/members/m_7c2k3d` works.
 pub(crate) fn routes(app: Arc<AppState>, streams: CancellationToken) -> Router {
     let events = get(move |State(app): State<Arc<AppState>>| {
         let streams = streams.clone();
-        async move { events(app, streams) }
+        async move { stream::events(app, streams) }
     });
     guarded(
         Router::new()
-            .route("/", get(page))
-            .route("/events", events)
-            .route("/messages/{id}", get(full))
+            .route("/api/events", events)
+            // Nothing else under `/api/` yet: a 404, never the page.
+            .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
+            .fallback(assets::serve)
             .with_state(app),
     )
 }
@@ -115,129 +104,6 @@ async fn loopback_only(request: Request, next: Next) -> Response {
     }
 }
 
-async fn page() -> impl IntoResponse {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(POLICY));
-    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    (headers, PAGE)
-}
-
-/// `{ "id": …, "full": … }`, for a message the operator opened.
-async fn full(State(app): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
-    let text = async {
-        let mut conn = app.pool.acquire().await.context("opening a connection")?;
-        message::operator_full(&mut conn, &id).await
-    }
-    .await;
-    match text {
-        Ok(Some(full)) => json(&serde_json::json!({ "id": id, "full": full })),
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
-        Err(error) => {
-            tracing::error!(error = %format!("{error:#}"), "couldn't read a message for the page");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
-}
-
-fn json(value: &serde_json::Value) -> Response {
-    (
-        [(CONTENT_TYPE, HeaderValue::from_static("application/json"))],
-        value.to_string(),
-    )
-        .into_response()
-}
-
-/// A member as the page first sees them. No token, and no hash of one.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MemberView {
-    id: String,
-    name: Option<String>,
-    authority: bool,
-    last_seen: Option<Timestamp>,
-    status: Vec<String>,
-}
-
-/// Everything the page needs to draw itself: sent first, and again after a watcher fell behind.
-#[derive(Debug, Serialize)]
-#[serde(tag = "type", rename = "snapshot")]
-struct Snapshot {
-    members: Vec<MemberView>,
-    /// Newest first, private ones included.
-    messages: Vec<message::Message>,
-}
-
-async fn snapshot(app: &AppState) -> Result<Snapshot> {
-    let mut conn = app.pool.acquire().await.context("opening a connection")?;
-    let mut statuses = status::all(&mut conn).await?;
-    let members = member::list(&mut conn)
-        .await?
-        .into_iter()
-        .map(|member| MemberView {
-            status: statuses.remove(&member.id).unwrap_or_default(),
-            id: member.id,
-            name: member.name,
-            authority: member.authority,
-            last_seen: member.last_seen,
-        })
-        .collect();
-    let messages = message::everything(&mut conn, SNAPSHOT_MESSAGES).await?;
-    Ok(Snapshot { members, messages })
-}
-
-/// The stream: a snapshot, then each event. It ends when the server shuts down.
-fn events(
-    app: Arc<AppState>,
-    shutdown: CancellationToken,
-) -> Sse<impl Stream<Item = Result<Frame, Infallible>>> {
-    // Listening before the snapshot is read, so nothing that happens meanwhile is missed; the page
-    // keys everything by id, so what comes twice is harmless.
-    let receiver = app.events.subscribe();
-    let stream = stream::unfold(
-        (app, receiver, shutdown, true),
-        |(app, mut receiver, shutdown, first)| async move {
-            let data = if first {
-                snapshot_data(&app).await?
-            } else {
-                let next = tokio::select! {
-                    () = shutdown.cancelled() => return None,
-                    next = receiver.recv() => next,
-                };
-                match next {
-                    Ok(event) => event_data(&event)?,
-                    // Told too late to catch up: start again from what is now true.
-                    Err(RecvError::Lagged(_)) => snapshot_data(&app).await?,
-                    Err(RecvError::Closed) => return None,
-                }
-            };
-            Some((
-                Ok(Frame::default().data(data)),
-                (app, receiver, shutdown, false),
-            ))
-        },
-    );
-    Sse::new(stream).keep_alive(KeepAlive::default())
-}
-
-async fn snapshot_data(app: &AppState) -> Option<String> {
-    let snapshot = match snapshot(app).await {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            tracing::error!(error = %format!("{error:#}"), "couldn't make the page's snapshot");
-            return None;
-        }
-    };
-    serde_json::to_string(&snapshot).ok()
-}
-
-fn event_data(event: &Event) -> Option<String> {
-    serde_json::to_string(event).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -249,14 +115,14 @@ mod tests {
     use axum::routing::get;
     use tower::ServiceExt as _;
 
-    use super::{PAGE, guarded, loopback_host, permitted, serves};
+    use super::{guarded, loopback_host, permitted, serves};
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap()
     }
 
     #[test]
-    fn the_page_is_only_served_when_bound_to_a_loopback_address() {
+    fn the_console_is_only_served_when_bound_to_a_loopback_address() {
         assert!(serves(ip("127.0.0.1")));
         assert!(serves(ip("127.1.2.3")));
         assert!(serves(ip("::1")));
@@ -349,15 +215,5 @@ mod tests {
             app.oneshot(request).await.unwrap().status(),
             StatusCode::NOT_FOUND
         );
-    }
-
-    #[test]
-    fn the_page_asks_nothing_of_the_network_but_its_own_origin() {
-        for scheme in ["http://", "https://"] {
-            assert!(!PAGE.contains(scheme), "the page mentions {scheme}");
-        }
-        for attribute in ["src=", "href=", "@import", "url("] {
-            assert!(!PAGE.contains(attribute), "the page uses {attribute}");
-        }
     }
 }

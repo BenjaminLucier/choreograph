@@ -1,4 +1,4 @@
-//! What happens on the board, told to whoever is watching: the operator's web page (`web.rs`).
+//! What happens on the board, told to whoever is watching: the operator console (`web.rs`).
 //!
 //! The tools publish an [`Event`] after the transaction that caused it has committed, so a
 //! watcher never hears of something that was rolled back. Publishing never waits and never fails:
@@ -16,8 +16,11 @@ use crate::message::Message;
 /// How many events a slow watcher may fall behind by before it has to start again.
 const CAPACITY: usize = 256;
 
-/// One thing that happened, as the page receives it: JSON with a `type` and camelCase fields.
+/// One thing that happened, as the console receives it: JSON with a `type` and camelCase fields.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+// `Event` is a DOM type; the console's is its own name.
+#[cfg_attr(test, ts(rename = "BoardEvent"))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -29,6 +32,7 @@ pub(crate) enum Event {
         id: String,
         name: Option<String>,
         authority: bool,
+        #[cfg_attr(test, ts(type = "string | null"))]
         last_seen: Option<Timestamp>,
     },
     /// A member replaced its status.
@@ -66,12 +70,13 @@ impl Events {
     }
 
     /// A new watcher, hearing what is published from now on.
+    #[cfg(feature = "web")]
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.sender.subscribe()
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "web"))]
 mod tests {
     use super::{Event, Events};
 

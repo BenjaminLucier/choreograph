@@ -24,6 +24,7 @@ mod serve;
 mod status;
 mod telemetry;
 mod theme;
+#[cfg(feature = "web")]
 mod web;
 
 use std::io::{self, Read, Write};

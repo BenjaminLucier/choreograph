@@ -68,7 +68,7 @@ async fn authenticate(app: &AppState, token: &Token) -> Result<Option<Caller>> {
     if !member::touch(&mut conn, &id, now).await? {
         return Ok(None);
     }
-    // Only read the member back when a web page is watching.
+    // Only read the member back when the operator console is watching.
     if app.events.watched()
         && let Some(member) = member::get(&mut conn, &id).await?
     {

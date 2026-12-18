@@ -1,0 +1,115 @@
+import Check from "@lucide/solid/icons/check";
+import CornerUpLeft from "@lucide/solid/icons/corner-up-left";
+import Lock from "@lucide/solid/icons/lock";
+import { For, Show } from "solid-js";
+import type { Message } from "~/api/types.gen";
+import { useConsole } from "~/board/console-context";
+import { cx } from "~/ui/cx";
+import { EmptyState, LoadingLine } from "~/ui/states";
+import { Unreachable } from "./members-pane";
+import { Pane } from "./pane";
+import { Time } from "./time";
+
+export function FeedPane() {
+	const { board, connection } = useConsole();
+	return (
+		<Pane
+			title="Messages"
+			count={board().loaded ? board().messages.length : undefined}
+			class="lg:border-r"
+		>
+			<Show
+				when={board().loaded}
+				fallback={
+					<Show when={connection() === "reconnecting"} fallback={<LoadingLine what="messages" />}>
+						<Unreachable />
+					</Show>
+				}
+			>
+				<Show
+					when={board().messages.length > 0}
+					fallback={
+						<EmptyState
+							message="Nothing has been said yet."
+							description="Messages from every member show up here as they are sent, newest first, private ones included. Public ones are open to everyone on the board; private ones go only to the members they name."
+						/>
+					}
+				>
+					<ol class="flex flex-col gap-2" aria-label="Messages, newest first">
+						<For each={board().messages}>{(message) => <MessageCard message={message} />}</For>
+					</ol>
+				</Show>
+			</Show>
+		</Pane>
+	);
+}
+
+function MessageCard(props: { message: Message }) {
+	const { board, nameOf } = useConsole();
+	const message = () => props.message;
+	const acknowledgements = () => Object.entries(board().acknowledgements[message().id] ?? {});
+	return (
+		<li
+			data-private={message().to !== null ? "" : undefined}
+			data-reply={message().replyTo !== null ? "" : undefined}
+			class={cx(
+				"rounded-md border border-line bg-surface p-3",
+				"data-private:bg-tint data-private:border-line-strong",
+				"data-reply:ml-6 data-reply:border-l-2 data-reply:border-l-accent",
+			)}
+		>
+			<div class="flex flex-wrap items-baseline gap-x-2">
+				<span class="font-semibold [overflow-wrap:anywhere]">
+					{nameOf(message().from.id, message().from.name)}
+				</span>
+				<code class="font-mono text-xs text-ink-faint">{message().from.id}</code>
+				<span class="ml-auto shrink-0 text-xs text-ink-muted">
+					<Time at={message().sentAt} />
+				</span>
+			</div>
+			<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
+				<Show when={message().to}>
+					{(to) => (
+						<span class="inline-flex flex-wrap items-center gap-1 text-ink">
+							<Lock class="size-3" aria-hidden="true" />
+							<span class="font-medium">Private, to</span>
+							<span class="inline-flex flex-wrap gap-1">
+								<For each={to()}>
+									{(id) => (
+										<span class="rounded border border-line-strong px-1.5 py-px">{nameOf(id)}</span>
+									)}
+								</For>
+							</span>
+						</span>
+					)}
+				</Show>
+				<Show when={message().replyTo}>
+					{(replyTo) => (
+						<span class="inline-flex items-center gap-1">
+							<CornerUpLeft class="size-3" aria-hidden="true" />
+							Reply to <code class="font-mono">{replyTo()}</code>
+						</span>
+					)}
+				</Show>
+				<For each={message().tags}>{(tag) => <span class="text-accent">#{tag}</span>}</For>
+			</div>
+			<p class="mt-1.5 text-pretty whitespace-pre-wrap [overflow-wrap:anywhere]">
+				{message().short}
+			</p>
+			<Show when={message().fullChars}>
+				{(chars) => (
+					<p class="mt-1 text-xs text-ink-faint">Has a full text of {chars()} characters.</p>
+				)}
+			</Show>
+			<Show when={acknowledgements().length > 0}>
+				<p class="mt-1.5 inline-flex flex-wrap items-center gap-x-1.5 text-xs text-ink-muted">
+					<Check class="size-3" aria-hidden="true" />
+					Acknowledged by
+					{acknowledgements()
+						.map(([id, emoji]) => `${nameOf(id)}${emoji ? ` ${emoji}` : ""}`)
+						.join(", ")}
+				</p>
+			</Show>
+		</li>
+	);
+}

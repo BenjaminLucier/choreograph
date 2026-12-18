@@ -1,0 +1,5 @@
+{
+	// Solution-style: `tsc -b` checks the app and the Node-side configs, each with its own settings.
+	"files": [],
+	"references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]
+}
