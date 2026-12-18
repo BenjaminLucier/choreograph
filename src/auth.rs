@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::app::AppState;
 use crate::credential::Token;
+use crate::events::Event;
 use crate::member;
 
 /// The member a request was made by, put in the request's extensions by [`bearer`].
@@ -63,8 +64,20 @@ async fn authenticate(app: &AppState, token: &Token) -> Result<Option<Caller>> {
         return Ok(None);
     };
     // `false` means the member was removed between the two statements: treat it as unknown.
-    if !member::touch(&mut conn, &id, app.clock.now()).await? {
+    let now = app.clock.now();
+    if !member::touch(&mut conn, &id, now).await? {
         return Ok(None);
+    }
+    // Only read the member back when a web page is watching.
+    if app.events.watched()
+        && let Some(member) = member::get(&mut conn, &id).await?
+    {
+        app.events.publish(Event::Member {
+            id: member.id,
+            name: member.name,
+            authority: member.authority,
+            last_seen: member.last_seen,
+        });
     }
     Ok(Some(Caller(id)))
 }

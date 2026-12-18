@@ -33,6 +33,7 @@ use crate::app::AppState;
 use crate::auth::Caller;
 use crate::config::Limits;
 use crate::delivery::{self, AckError};
+use crate::events::Event;
 use crate::follow;
 use crate::member::{self, Member, NameError};
 use crate::message::{self, CheckError, Following, FullMessage, Message, SendError, Sent};
@@ -431,6 +432,9 @@ impl Board {
             let mut tx = self.app.pool.begin_with("begin immediate").await?;
             let sent: Sent = message::send(&mut tx, self.app.clock.now(), member, &draft).await?;
             tx.commit().await?;
+            self.app
+                .events
+                .publish(Event::Message(sent.message.clone()));
             Ok(sent)
         })
         .await
@@ -518,6 +522,11 @@ impl Board {
             let mut tx = self.app.pool.begin_with("begin immediate").await?;
             delivery::acknowledge(&mut tx, self.app.clock.now(), &member.id, &ids, emoji).await?;
             tx.commit().await?;
+            self.app.events.publish(Event::Acknowledged {
+                id: member.id.clone(),
+                ids: ids.clone(),
+                emoji: emoji.map(str::to_owned),
+            });
             Ok(Acknowledged {
                 acknowledged: ids,
                 emoji: emoji.map(str::to_owned),
@@ -545,6 +554,10 @@ impl Board {
             let mut tx = self.app.pool.begin().await?;
             status::replace(&mut tx, &member.id, &entries).await?;
             tx.commit().await?;
+            self.app.events.publish(Event::Status {
+                id: member.id.clone(),
+                status: entries.clone(),
+            });
             Ok(Card::new(member.clone(), entries))
         })
         .await
@@ -618,6 +631,12 @@ impl Board {
             let mut member = member.clone();
             if let Some(name) = name {
                 member.name = Some(name.to_owned());
+                self.app.events.publish(Event::Member {
+                    id: member.id.clone(),
+                    name: member.name.clone(),
+                    authority: member.authority,
+                    last_seen: member.last_seen,
+                });
             }
             Ok(Card::new(member, lines).following(follows))
         })

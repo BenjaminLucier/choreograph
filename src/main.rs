@@ -8,6 +8,7 @@ mod config;
 mod credential;
 mod db;
 mod delivery;
+mod events;
 mod follow;
 mod group;
 mod hook;
