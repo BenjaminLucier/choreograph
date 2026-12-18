@@ -19,6 +19,13 @@ and the checks also use `cargo-deny` and `zizmor`.
 cargo run
 ```
 
+## Queries
+
+SQL is written only as literals in sqlx's `query!` macros, which are checked at build time against
+`.sqlx/`, committed query data, so builds need no database. After changing a query or a migration,
+run `just generate` (needs `cargo install sqlx-cli --no-default-features --features sqlite`) and
+commit `.sqlx/` with the change.
+
 ## Checks
 
 CI runs the following, and all must pass. `just check` runs all of it:

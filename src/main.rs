@@ -2,6 +2,7 @@
 
 mod cli;
 mod config;
+mod db;
 mod serve;
 mod telemetry;
 mod theme;

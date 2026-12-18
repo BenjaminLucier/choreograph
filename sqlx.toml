@@ -1,0 +1,5 @@
+# sqlx's type map (logos:sqlx, references/types.md): instants are jiff types. SQLite has no
+# `TIMESTAMPTZ`; `migrations/` declares its instants as `datetime`, stored as RFC 3339 text.
+
+[macros.type-overrides]
+'DATETIME' = "jiff_sqlx::Timestamp"

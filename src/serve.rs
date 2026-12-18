@@ -6,9 +6,13 @@ use axum::routing::get;
 use tokio::net::TcpListener;
 
 use crate::config::Config;
+use crate::db;
 
 /// Serves until Ctrl-C, then finishes the requests in flight.
 pub(crate) async fn run(config: &Config) -> Result<()> {
+    // Opens (and creates, and migrates) the database first, so a bad path or a newer file fails
+    // here and not on the first request.
+    let pool = db::open(&config.db).await?;
     let listener = TcpListener::bind(config.addr)
         .await
         .with_context(|| format!("listening on {}", config.addr))?;
@@ -25,7 +29,9 @@ pub(crate) async fn run(config: &Config) -> Result<()> {
             tracing::info!("shutting down");
         })
         .await
-        .context("serving")
+        .context("serving")?;
+    pool.close().await;
+    Ok(())
 }
 
 fn router() -> Router {
