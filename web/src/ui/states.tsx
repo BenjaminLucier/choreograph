@@ -1,5 +1,6 @@
 import type { LucideIcon } from "@lucide/solid";
 import CircleX from "@lucide/solid/icons/circle-x";
+import WifiOff from "@lucide/solid/icons/wifi-off";
 import type { JSX } from "@solidjs/web";
 import { createSignal, onCleanup, Show } from "solid-js";
 import { cx } from "./cx";
@@ -105,5 +106,16 @@ export function LoadingLine(props: LoadingLineProps) {
 		<p role="status" class={cx("min-h-[1lh] px-3 py-3 text-ink-muted", props.class)}>
 			<Show when={shown()}>{`Loading ${props.what}…`}</Show>
 		</p>
+	);
+}
+
+/** Shown in a pane that has nothing to show yet because the board can't be reached. */
+export function Unreachable() {
+	return (
+		<ErrorState
+			icon={WifiOff}
+			message="Can't reach the board."
+			description="Is choreography serve running? This page keeps trying, and nothing is lost: the board keeps everything while it is away."
+		/>
 	);
 }

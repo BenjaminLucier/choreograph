@@ -1,5 +1,4 @@
 import type { JSX } from "@solidjs/web";
-import { useFilterSearch } from "~/board/filters";
 import { memberPath } from "~/board/selection";
 import { cx } from "~/ui/cx";
 
@@ -10,14 +9,13 @@ export interface MemberLinkProps {
 }
 
 /**
- * A link to a member in the inspector. Above the stretched link a feed card puts over its whole
- * area, so it takes the click that is on the name and the card takes the rest.
+ * A link to a member's page. Above the stretched link a row puts over its whole area, so it takes
+ * the click that is on the name and the row takes the rest.
  */
 export function MemberLink(props: MemberLinkProps) {
-	const search = useFilterSearch();
 	return (
 		<a
-			href={memberPath(props.id) + search()}
+			href={memberPath(props.id)}
 			class={cx("relative z-10 hover:underline focus-visible:underline", props.class)}
 		>
 			{props.children}

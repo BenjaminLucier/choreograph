@@ -23,9 +23,6 @@ export interface ConsoleValue {
 	preferences: Preferences;
 	/** The board's JSON routes. */
 	api: Api;
-	/** The message the keys are on in the feed (`j`, `k`), which is not always the one inspected. */
-	cursor: Accessor<string | null>;
-	setCursor: (id: string | null) => void;
 	/** What the board calls a member: its name, or its id when it has none. */
 	nameOf: (id: string, fallback?: string | null) => string;
 }
@@ -47,7 +44,6 @@ export function ConsoleProvider(props: ConsoleProviderProps) {
 	const [board, setBoard] = createSignal<BoardState>(emptyBoard);
 	const [connection, setConnection] = createSignal<Connection>("connecting");
 	const [now, setNow] = createSignal(Temporal.Now.instant());
-	const [cursor, setCursor] = createSignal<string | null>(null);
 	const preferences = createPreferences(props.environment);
 	const api = createApi(props.fetch);
 	const names = createMemo(
@@ -73,8 +69,6 @@ export function ConsoleProvider(props: ConsoleProviderProps) {
 		now,
 		preferences,
 		api,
-		cursor,
-		setCursor,
 		nameOf: (id, fallback) => names().get(id) ?? fallback ?? id,
 	};
 	return <ConsoleContext value={value}>{props.children}</ConsoleContext>;

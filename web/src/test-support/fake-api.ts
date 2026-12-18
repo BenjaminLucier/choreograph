@@ -6,6 +6,8 @@ import type {
 	MessagePage,
 	Problem,
 	Thread,
+	ThreadPage,
+	ThreadSummary,
 } from "~/api/types.gen";
 
 /** What the board says to a request, given the path and query it was asked. */
@@ -13,7 +15,7 @@ type Answer = (path: string) => Response;
 
 /** A reply with this JSON. */
 export const ok =
-	(value: MemberDetail | MessageDetail | MessagePage | Thread): Answer =>
+	(value: MemberDetail | MessageDetail | MessagePage | Thread | ThreadPage): Answer =>
 	() =>
 		Response.json(value);
 
@@ -36,6 +38,15 @@ export const notFound =
 
 /** A page of `/api/messages`. */
 export const pageOf = (items: Message[], nextCursor: string | null = null): MessagePage => ({
+	items,
+	nextCursor,
+});
+
+/** A page of `/api/threads`. */
+export const threadsOf = (
+	items: ThreadSummary[],
+	nextCursor: string | null = null,
+): ThreadPage => ({
 	items,
 	nextCursor,
 });

@@ -48,6 +48,38 @@ pub(super) struct MessagePage {
     next_cursor: Option<String>,
 }
 
+/// A thread as the conversation list shows it.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ThreadSummary {
+    /// The root's id, which is the thread's.
+    id: String,
+    /// The first message still stored: the root, unless retention removed it. A private thread's
+    /// group is its author and its `to`.
+    first: Message,
+    /// The latest message, which is what the list is ordered by.
+    latest: Message,
+    /// How many messages the thread holds.
+    messages: i64,
+    /// How many of them are still awaiting acknowledgement by someone.
+    pending: i64,
+    /// Everyone who wrote in it, in the order they first did.
+    participants: Vec<message::Author>,
+    /// Every tag any message of it carries, sorted.
+    tags: Vec<String>,
+}
+
+/// A page of threads, the one with the latest message first.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ThreadPage {
+    items: Vec<ThreadSummary>,
+    /// Pass it as `cursor` for the next, older page; `null` on the last page.
+    next_cursor: Option<String>,
+}
+
 /// A message in full, as the inspector shows it.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -405,6 +437,37 @@ fn decode_cursor(cursor: &str) -> Option<i64> {
         .ok()?;
     // The one spelling an encoder makes, so one page has one cursor.
     (seq > 0 && encode_cursor(seq) == cursor).then_some(seq)
+}
+
+/// `GET /api/threads`: the threads in which a message passes the filters of `/api/messages`, each
+/// whole, ordered by their latest message.
+pub(super) async fn threads(
+    State(app): State<Arc<AppState>>,
+    Query(pairs): Query<Vec<(String, String)>>,
+) -> Result<Response, ApiError> {
+    let query = PageQuery::read(&pairs)?;
+    let mut conn = app.pool.acquire().await.map_err(anyhow::Error::from)?;
+    let (page, more) =
+        message::thread_page(&mut conn, &query.filter, query.before, query.limit).await?;
+    let next_cursor = page
+        .last()
+        .filter(|_| more)
+        .map(|head| encode_cursor(head.seq));
+    Ok(json(&ThreadPage {
+        items: page
+            .into_iter()
+            .map(|head| ThreadSummary {
+                id: head.first.thread.clone(),
+                first: head.first,
+                latest: head.latest,
+                messages: head.messages,
+                pending: head.pending,
+                participants: head.participants,
+                tags: head.tags,
+            })
+            .collect(),
+        next_cursor,
+    }))
 }
 
 /// `GET /api/messages`.

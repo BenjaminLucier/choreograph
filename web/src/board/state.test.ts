@@ -115,4 +115,25 @@ describe("the board", () => {
 		apply(before, { type: "status", id: "m_aaaaaa", status: [] });
 		expect(JSON.stringify(before)).toBe(frozen);
 	});
+
+	it("counts up with every snapshot, message and acknowledgement, and with nothing else", () => {
+		const start = run([snapshot()]);
+		expect(start.revision).toBe(1);
+		const after = run(
+			[
+				{ type: "message", ...message("msg_1") },
+				{ type: "acknowledged", id: "m_aaaaaa", ids: ["msg_1"], emoji: null },
+			],
+			start,
+		);
+		expect(after.revision).toBe(3);
+		const quiet = run(
+			[
+				{ type: "status", id: "m_aaaaaa", status: ["busy"] },
+				{ type: "overview", overview },
+			],
+			after,
+		);
+		expect(quiet.revision).toBe(3);
+	});
 });

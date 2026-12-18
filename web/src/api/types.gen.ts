@@ -173,6 +173,43 @@ export type MessagePage = { items: Array<Message>,
  */
 nextCursor: string | null, };
 
+export type ThreadSummary = { 
+/**
+ * The root's id, which is the thread's.
+ */
+id: string, 
+/**
+ * The first message still stored: the root, unless retention removed it. A private thread's
+ * group is its author and its `to`.
+ */
+first: Message, 
+/**
+ * The latest message, which is what the list is ordered by.
+ */
+latest: Message, 
+/**
+ * How many messages the thread holds.
+ */
+messages: number, 
+/**
+ * How many of them are still awaiting acknowledgement by someone.
+ */
+pending: number, 
+/**
+ * Everyone who wrote in it, in the order they first did.
+ */
+participants: Array<Author>, 
+/**
+ * Every tag any message of it carries, sorted.
+ */
+tags: Array<string>, };
+
+export type ThreadPage = { items: Array<ThreadSummary>, 
+/**
+ * Pass it as `cursor` for the next, older page; `null` on the last page.
+ */
+nextCursor: string | null, };
+
 export type Problem = { type: string, title: string, status: number, detail: string | null, code: string, 
 /**
  * The query parameter a 422 is about.

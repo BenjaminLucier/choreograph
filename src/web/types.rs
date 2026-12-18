@@ -12,6 +12,7 @@ use ts_rs::{Config, TS};
 
 use super::api::{
     InboxCounts, MemberDetail, MessageDetail, MessagePage, Problem, Thread, ThreadMessage,
+    ThreadPage, ThreadSummary,
 };
 use super::overview::Overview;
 use super::stream::{MemberView, Update};
@@ -43,6 +44,8 @@ fn generated() -> String {
         InboxCounts::decl(&cfg),
         MemberDetail::decl(&cfg),
         MessagePage::decl(&cfg),
+        ThreadSummary::decl(&cfg),
+        ThreadPage::decl(&cfg),
         Problem::decl(&cfg),
     ];
     for declaration in declarations {

@@ -1073,6 +1073,106 @@ async fn walking_the_pages_misses_and_repeats_nothing_while_messages_are_sent() 
     }
 }
 
+/// The ids of the threads in a page of `/api/threads?{query}`, which must be a 200.
+#[cfg(feature = "web")]
+fn thread_ids(board: &Board, query: &str) -> Vec<String> {
+    let (status, content_type, page) = board.api(&format!("/api/threads?{query}"));
+    assert_eq!(status, 200, "{query}: {page}");
+    assert_eq!(content_type, "application/json");
+    ids_of(&page["items"])
+}
+
+#[cfg(feature = "web")]
+#[tokio::test]
+async fn the_thread_list_is_whole_threads_by_latest_message_with_who_is_in_them() {
+    let board = busy_board();
+    let ann = board.add_member("ann");
+    let bob = board.add_member("bob");
+    let cy = board.add_member("cy");
+    let a = board.connect(&ann.token).await;
+    let b = board.connect(&bob.token).await;
+    let c = board.connect(&cy.token).await;
+    let billing = send(
+        &a,
+        json!({ "short": "invoices broke", "tags": ["billing"] }),
+    )
+    .await;
+    let secret = send(&a, json!({ "short": "between us", "to": [bob.id] })).await;
+    let lunch = send(&c, json!({ "short": "lunch?" })).await;
+    // Bob answers the billing thread, which makes it the most recently active.
+    let fixed = send(
+        &b,
+        json!({ "short": "fixed the rounding", "reply_to": billing, "tags": ["done"] }),
+    )
+    .await;
+    call(&a, "acknowledge", json!({ "ids": [fixed], "emoji": "🎉" })).await;
+
+    let (_, _, all) = board.api("/api/threads");
+    assert_eq!(all["nextCursor"], Value::Null);
+    let items = all["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [billing.as_str(), lunch.as_str(), secret.as_str()]);
+
+    let thread = &items[0];
+    assert_eq!(thread["first"]["id"], json!(billing));
+    assert_eq!(thread["latest"]["id"], json!(fixed));
+    assert_eq!(thread["latest"]["replyTo"], json!(billing));
+    assert_eq!(thread["messages"], 2);
+    // Bob's reply acknowledged the root, so only Bob's reply is awaiting anyone: Ann has now
+    // acknowledged it too.
+    assert_eq!(thread["pending"], 0);
+    assert_eq!(thread["tags"], json!(["billing", "done"]));
+    let authors: Vec<&Value> = thread["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["id"])
+        .collect();
+    assert_eq!(authors, [&json!(ann.id), &json!(bob.id)]);
+    assert_eq!(thread["participants"][1]["name"], "bob");
+    // A private thread says who is in its group, and what is waiting for them.
+    assert_eq!(items[2]["first"]["to"], json!([bob.id]));
+    assert_eq!(items[2]["pending"], 1);
+    assert_eq!(items[1]["messages"], 1);
+
+    // A filter picks threads by any one of their messages and shows each whole.
+    assert_eq!(thread_ids(&board, "tag=done"), [billing.as_str()]);
+    assert_eq!(thread_ids(&board, "q=invoices"), [billing.as_str()]);
+    assert_eq!(thread_ids(&board, "q=rounding"), [billing.as_str()]);
+    let (_, _, rounding) = board.api("/api/threads?q=rounding");
+    assert_eq!(rounding["items"][0]["messages"], 2);
+    assert_eq!(thread_ids(&board, "private=true"), [secret.as_str()]);
+    assert_eq!(
+        thread_ids(&board, "private=false"),
+        [billing.as_str(), lunch.as_str()]
+    );
+    assert_eq!(thread_ids(&board, "pending=true"), [secret.as_str()]);
+    assert_eq!(
+        thread_ids(&board, &format!("from={}", bob.id)),
+        [billing.as_str()]
+    );
+    assert_eq!(
+        thread_ids(&board, &format!("from={}", cy.id)),
+        [lunch.as_str()]
+    );
+    assert_eq!(thread_ids(&board, "tag=nothing"), Vec::<String>::new());
+
+    // Paging by latest message misses and repeats nothing.
+    let (_, _, first) = board.api("/api/threads?limit=2");
+    assert_eq!(ids_of(&first["items"]), [billing.as_str(), lunch.as_str()]);
+    let cursor = first["nextCursor"].as_str().unwrap();
+    let (_, _, second) = board.api(&format!("/api/threads?limit=2&cursor={cursor}"));
+    assert_eq!(ids_of(&second["items"]), [secret.as_str()]);
+    assert_eq!(second["nextCursor"], Value::Null);
+    // A bad parameter is the same 422 as for messages.
+    let reply = board.get("/api/threads?limit=0", &board.local());
+    assert!(reply.starts_with("HTTP/1.1 422"), "{reply}");
+    // No token, in anything the console is sent.
+    for issued in [&ann, &bob, &cy] {
+        assert!(!all.to_string().contains(&issued.token));
+    }
+}
+
 #[cfg(feature = "web")]
 #[test]
 fn a_bad_parameter_is_a_422_problem_json_that_names_it() {

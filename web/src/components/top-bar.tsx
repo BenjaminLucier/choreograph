@@ -1,36 +1,33 @@
+import type { LucideIcon } from "@lucide/solid";
+import MessagesSquare from "@lucide/solid/icons/messages-square";
 import Users from "@lucide/solid/icons/users";
+import { useLocation } from "@solidjs/router";
 import { Show } from "solid-js";
 import type { Connection } from "~/api/stream";
 import { useConsole } from "~/board/console-context";
+import { MEMBERS_PATH, parseSelection, sectionOf } from "~/board/selection";
 import { SettingsMenu } from "./settings-menu";
 
-export interface TopBarProps {
-	/** Whether the members pane is open, where it folds away. */
-	membersOpen: boolean;
-	onToggleMembers: () => void;
-}
-
-/** The bar above the panes: what this is, how busy the board is, whether it is live, settings. */
-export function TopBar(props: TopBarProps) {
+/** The bar above the page: what this is, where to go, how busy the board is, whether it is live. */
+export function TopBar() {
 	const { board, connection } = useConsole();
+	const location = useLocation();
+	const section = () => sectionOf(parseSelection(location.pathname));
 	const overview = () => board().overview;
 	return (
 		<header class="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-surface px-4 py-1.5">
-			<button
-				type="button"
-				aria-label="Members"
-				aria-expanded={props.membersOpen ? "true" : "false"}
-				aria-controls="members-pane"
-				class="-ml-1 inline-flex size-8 items-center justify-center rounded-md text-ink-muted hover:bg-tint hover:text-ink split:hidden"
-				onClick={props.onToggleMembers}
-			>
-				<Users class="size-4" aria-hidden="true" />
-			</button>
 			<h1 class="flex items-center gap-2 text-lg font-semibold">
 				<Mark />
 				choreography
-				<span class="hidden font-normal text-ink-muted wide:inline">console</span>
 			</h1>
+			<nav aria-label="Sections" class="flex items-center gap-1">
+				<NavLink href="/" current={section() === "conversations"} icon={MessagesSquare}>
+					Conversations
+				</NavLink>
+				<NavLink href={MEMBERS_PATH} current={section() === "members"} icon={Users}>
+					Members
+				</NavLink>
+			</nav>
 			<dl class="flex items-stretch divide-x divide-line rounded-md border border-line max-wide:order-last max-wide:w-full">
 				<Figure
 					label="Active (5 min)"
@@ -53,6 +50,20 @@ export function TopBar(props: TopBarProps) {
 				<SettingsMenu />
 			</div>
 		</header>
+	);
+}
+
+function NavLink(props: { href: string; current: boolean; icon: LucideIcon; children: string }) {
+	const Icon = props.icon;
+	return (
+		<a
+			href={props.href}
+			aria-current={props.current ? "page" : undefined}
+			class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 font-medium text-ink-muted hover:bg-tint hover:text-ink aria-[current=page]:bg-soft aria-[current=page]:text-accent"
+		>
+			<Icon class="size-4" aria-hidden="true" />
+			{props.children}
+		</a>
 	);
 }
 

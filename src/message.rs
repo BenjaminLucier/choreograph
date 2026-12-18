@@ -763,6 +763,170 @@ pub(crate) async fn page(
     Ok((page, more))
 }
 
+/// A thread as the operator console lists it: where it began, where it stands, and who is in it.
+#[cfg(feature = "web")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ThreadHead {
+    /// The `seq` of the thread's latest message: what the list orders by and a cursor stops at.
+    pub(crate) seq: i64,
+    /// The first message still stored: the root, unless retention removed it.
+    pub(crate) first: Message,
+    pub(crate) latest: Message,
+    /// How many messages the thread holds.
+    pub(crate) messages: i64,
+    /// How many of them are still pending for at least one member.
+    pub(crate) pending: i64,
+    /// Everyone who wrote in it, in the order they first did.
+    pub(crate) participants: Vec<Author>,
+    /// Every tag any of its messages carries, sorted.
+    pub(crate) tags: Vec<String>,
+}
+
+/// One author of a thread, as the database reports it.
+#[cfg(feature = "web")]
+#[derive(serde::Deserialize)]
+struct Participant {
+    id: String,
+    name: Option<String>,
+    seq: i64,
+}
+
+/// One page of the operator console's thread list: the threads, private groups included, in which
+/// at least one message passes `filter` (the thread is shown whole, not just that message),
+/// ordered by their latest message, newest first, by `seq` (never by time). Only threads whose
+/// latest message has a `seq` below `before` when given. At most `limit`, plus whether more follow.
+///
+/// A message sent while a walk is under way gives its thread a `seq` above any cursor handed out,
+/// so it can't shift a page, though a thread that moved up past the cursor is not seen again.
+#[cfg(feature = "web")]
+pub(crate) async fn thread_page(
+    conn: &mut SqliteConnection,
+    filter: &Filter,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<(Vec<ThreadHead>, bool)> {
+    let rows = sqlx::query!(
+        r#"select t."thread_id" as "thread_id!", t."first_seq" as "first_seq!: i64",
+                  t."last_seq" as "last_seq!: i64", t."messages" as "messages!: i64",
+                  (select json_group_array(json_object('id', x."author_id", 'name', mem."name",
+                                                       'seq', x."first"))
+                   from (select "author_id", min("seq") as "first" from "message"
+                         where "thread_id" = t."thread_id" group by "author_id") x
+                   left join "member" mem on mem."id" = x."author_id") as "participants!: String",
+                  (select json_group_array(distinct mt."tag") from "message_tag" mt
+                   join "message" tm on tm."seq" = mt."message_seq"
+                   where tm."thread_id" = t."thread_id") as "tags!: String",
+                  (select count(*) from "message" pm
+                   where pm."thread_id" = t."thread_id"
+                     and exists (select 1 from "delivery" d
+                                 where d."message_seq" = pm."seq"
+                                   and d."acknowledged_at" is null)) as "pending!: i64"
+           from (select "thread_id", min("seq") as "first_seq", max("seq") as "last_seq",
+                        count(*) as "messages"
+                 from "message" group by "thread_id") t
+           where ($1 is null or t."last_seq" < $1)
+             and exists (
+                 select 1 from "message" m
+                 where m."thread_id" = t."thread_id"
+                   and ($2 is null or exists (select 1 from "message_tag" mt
+                                              where mt."message_seq" = m."seq" and mt."tag" = $2))
+                   and ($3 is null or m."author_id" = $3)
+                   and ($4 is null or (m."group_id" is not null) = $4)
+                   and ($5 is null or exists (select 1 from "delivery" d
+                                              where d."message_seq" = m."seq"
+                                                and d."acknowledged_at" is null) = $5)
+                   and ($6 is null or m."seq" in (select s."rowid" from "message_search" s
+                                                  where s."message_search" match $6)))
+           order by t."last_seq" desc limit $7"#,
+        before,
+        filter.tag,
+        filter.from,
+        filter.private,
+        filter.pending,
+        filter.expression,
+        limit + 1
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .context("reading a page of threads")?;
+    let more = i64::try_from(rows.len()).is_ok_and(|n| n > limit);
+    let kept = usize::try_from(limit).context("the page size")?;
+    let rows: Vec<_> = rows.into_iter().take(kept).collect();
+
+    let wanted: Vec<i64> = rows
+        .iter()
+        .flat_map(|row| [row.first_seq, row.last_seq])
+        .collect();
+    let messages = messages_by_seq(conn, &wanted).await?;
+
+    let mut heads = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut participants: Vec<Participant> =
+            serde_json::from_str(&row.participants).context("reading a thread's authors")?;
+        participants.sort_by_key(|participant| participant.seq);
+        let mut tags: Vec<String> =
+            serde_json::from_str(&row.tags).context("reading a thread's tags")?;
+        tags.sort();
+        let latest = messages
+            .get(&row.last_seq)
+            .cloned()
+            .context("a thread's latest message went missing")?;
+        let first = messages
+            .get(&row.first_seq)
+            .cloned()
+            .context("a thread's first message went missing")?;
+        heads.push(ThreadHead {
+            seq: row.last_seq,
+            first,
+            latest,
+            messages: row.messages,
+            pending: row.pending,
+            participants: participants
+                .into_iter()
+                .map(|participant| Author {
+                    id: participant.id,
+                    name: participant.name,
+                })
+                .collect(),
+            tags,
+        });
+    }
+    Ok((heads, more))
+}
+
+/// The messages with these `seq`s, by `seq`, private ones included.
+#[cfg(feature = "web")]
+async fn messages_by_seq(
+    conn: &mut SqliteConnection,
+    seqs: &[i64],
+) -> Result<std::collections::HashMap<i64, Message>> {
+    let wanted = serde_json::to_string(seqs).context("listing the messages wanted")?;
+    sqlx::query_as!(
+        Row,
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
+                  (select json_group_array(t."tag") from "message_tag" t
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
+           from "message" m left join "member" a on a."id" = m."author_id"
+           where m."seq" in (select "value" from json_each($1))"#,
+        wanted
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the threads' messages")?
+    .into_iter()
+    .map(|row| {
+        let seq = row.seq;
+        row.into_message().map(|message| (seq, message))
+    })
+    .collect()
+}
+
 /// One message of any kind, private ones included, for the operator console: its compact form and
 /// its full text (`None` when it has none). `None` when there is no such message.
 #[cfg(feature = "web")]
