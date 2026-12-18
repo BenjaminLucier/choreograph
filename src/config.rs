@@ -142,7 +142,7 @@ pub(crate) enum Retention {
 
 impl Default for Retention {
     fn default() -> Self {
-        Self::For(Duration::from_secs(7 * 86_400))
+        Self::For(Duration::from_hours(7 * 24))
     }
 }
 

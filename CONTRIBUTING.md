@@ -12,12 +12,19 @@ Thanks for helping out! Bug reports, ideas and pull requests are welcome.
 
 ## Building
 
-You need Rust 1.85 or newer. Tests use [`cargo-nextest`](https://nexte.st/),
+You need Rust 1.94 or newer. Tests use [`cargo-nextest`](https://nexte.st/),
 and the checks also use `cargo-deny` and `zizmor`.
 
 ```sh
 cargo run
 ```
+
+## Queries
+
+SQL is written only as literals in sqlx's `query!` macros, which are checked at build time against
+`.sqlx/`, committed query data, so builds need no database. After changing a query or a migration,
+run `just generate` (needs `cargo install sqlx-cli --no-default-features --features sqlite`) and
+commit `.sqlx/` with the change.
 
 ## Checks
 

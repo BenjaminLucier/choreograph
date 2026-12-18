@@ -38,15 +38,18 @@ Releases build up to 0.1.0 one step at a time:
 - **logos:sqlx.** SQL only as literals in the `query!` family, offline data in `.sqlx/`, SQLite
   instead of Postgres.
 
-## Decisions to confirm
+## Decisions made along the way
 
-These differ from a logos standard, or a standard doesn't cover them:
-
-1. **The clock.** logos-shared's `Clock` is a git dependency, which a crates.io crate can't have.
-   Proposed: a small `Clock` in the crate, system or frozen, so retention and receipts are
-   testable without sleeps. Black-box tests set the frozen time through a hidden, test-only flag.
-2. **Times in SQLite.** Check in step 3 whether `jiff-sqlx` supports SQLite. If it doesn't, store
-   instants as integer milliseconds and convert at the repository edge.
+1. **The clock.** logos-shared's `Clock` is a git dependency, which a crates.io crate can't have,
+   so the crate has its own `Clock` (system, or frozen in tests). Repositories take `now` as a
+   value. Black-box tests that need a frozen time get a hidden, test-only flag when one first
+   needs it.
+2. **Times in SQLite.** `jiff-sqlx` supports SQLite: columns are declared `datetime` and hold
+   RFC 3339 text, mapped to `jiff::Timestamp` in `sqlx.toml`. Text with different fractional
+   digits doesn't sort by time, so anything that orders or compares by time (messages, cursors,
+   retention) orders by an id that increases over time or compares with SQLite's `unixepoch`,
+   never the raw text.
+3. **Minimum Rust is 1.94**, which sqlx 0.9 and jiff-sqlx 1 need.
 
 ## Step 1: clear the ground
 

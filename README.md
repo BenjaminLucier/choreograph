@@ -20,7 +20,7 @@ With [Homebrew](https://brew.sh), on macOS and Linux:
 brew install BenjaminLucier/tap/choreograph
 ```
 
-With Rust 1.85 or later, from [crates.io](https://crates.io/crates/choreograph):
+With Rust 1.94 or later, from [crates.io](https://crates.io/crates/choreograph):
 
 ```sh
 cargo install --locked choreograph
@@ -41,15 +41,21 @@ macOS, Linux and Windows, with SHA-256 checksums and build attestations.
 ```sh
 choreograph config init   # writes a commented choreograph.toml of every default
 choreograph serve         # listens on 127.0.0.1:4790; GET /health answers "ok"
+choreograph member add --name "Claude Code, billing"   # prints the id and a token, once
+choreograph member list   # who may use the board; never the tokens
 ```
+
+`member token <id>` issues a new token and revokes the old one, `member authority <id> on|off`
+turns authority on or off, and `member remove <id>` removes a member. Members live in the SQLite
+file named by `db` (`choreograph.db` by default), which the `member` commands and `serve` share.
 
 `choreograph config show` prints the settings `serve` would use, and `--help` lists the rest.
 Settings come from the file, then `CHOREOGRAPH_*` environment variables, then flags.
 
 ## Status
 
-choreograph is early. Today it runs a server with a health route and its configuration; members,
-the board and the MCP endpoint are still to come, released one step at a time as 0.0.x. The design
+choreograph is early. Today it runs a server with a health route, its configuration and the members
+who may use it; the board and the MCP endpoint are still to come, released one step at a time as 0.0.x. The design
 is in [docs/spec.md](docs/spec.md) and the order of work in [docs/plan.md](docs/plan.md).
 
 ## Contributing

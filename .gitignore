@@ -1,1 +1,5 @@
 /target
+# A board's database, wherever it was run.
+*.db
+*.db-shm
+*.db-wal

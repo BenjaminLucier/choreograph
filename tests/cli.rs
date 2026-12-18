@@ -1,21 +1,11 @@
 //! The `choreograph` binary, the way a person runs it, in a temporary working directory.
 
-use std::process::Command;
-
 use assert_cmd::assert::OutputAssertExt;
 use predicates::str::contains;
 
-/// `choreograph` in `dir`, with no `CHOREOGRAPH_*` settings leaking in from the environment.
-fn choreograph(dir: &std::path::Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_choreograph"));
-    for (key, _) in std::env::vars() {
-        if key.starts_with("CHOREOGRAPH_") || key == "RUST_LOG" {
-            command.env_remove(key);
-        }
-    }
-    command.current_dir(dir);
-    command
-}
+mod common;
+
+use common::choreograph;
 
 #[test]
 fn config_init_then_show_prints_the_defaults() {
@@ -73,14 +63,14 @@ fn config_show_reads_the_file_given_with_config() {
 }
 
 #[test]
-fn a_member_command_says_it_isnt_built_yet_and_exits_1() {
+fn a_hook_command_says_it_isnt_built_yet_and_exits_1() {
     let dir = tempfile::tempdir().unwrap();
     choreograph(dir.path())
-        .args(["member", "list"])
+        .args(["hook", "install", "claude-code"])
         .assert()
         .failure()
         .code(1)
-        .stderr(contains("error: member list isn't built yet"));
+        .stderr(contains("error: hook install isn't built yet"));
 }
 
 #[test]

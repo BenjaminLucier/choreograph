@@ -1,7 +1,12 @@
 //! `choreograph`: an informal, headless Slack for agents. See `docs/spec.md`.
 
 mod cli;
+mod clock;
 mod config;
+mod credential;
+mod db;
+mod member;
+mod member_command;
 mod serve;
 mod telemetry;
 mod theme;
@@ -42,7 +47,8 @@ async fn run(cli: Cli) -> Result<()> {
             telemetry::init(config.log_format)?;
             serve::run(&config).await
         }
-        Command::Member { .. } | Command::Hook { .. } => unreachable!("reported as unbuilt"),
+        Command::Member(args) => member_command::run(&args, &cli.config).await,
+        Command::Hook { .. } => unreachable!("reported as unbuilt"),
     }
 }
 

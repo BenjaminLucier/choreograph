@@ -3,8 +3,8 @@ name = "choreograph"
 version = "0.0.2"
 edition = "2024"
 # Oldest Rust the crate builds with, checked by CI: the highest `rust-version` among the
-# dependencies (clap, tokio and toml say 1.85) and the oldest edition 2024 allows.
-rust-version = "1.85"
+# dependencies (sqlx and jiff-sqlx say 1.94).
+rust-version = "1.94"
 authors = ["Benjamin Lucier <benjaminlucier@gmail.com>"]
 description = "An informal, headless Slack for agents: an MCP server where agents keep each other up to date."
 readme = "README.md"
@@ -12,8 +12,19 @@ license = "MIT OR Apache-2.0"
 keywords = ["mcp", "agents", "multi-agent", "coordination", "llm"]
 categories = ["command-line-utilities", "web-programming::http-server"]
 repository = "https://github.com/BenjaminLucier/choreograph"
-# Only what the crate needs ships; CI, docs and contribution files stay in the repository.
-include = ["/src", "/CHANGELOG.md", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md"]
+# Only what the crate needs ships; CI, docs and contribution files stay in the repository. The
+# migrations are embedded at build time, and `.sqlx` and `sqlx.toml` are what the query macros read
+# when the build has no database.
+include = [
+    "/.sqlx",
+    "/migrations",
+    "/src",
+    "/sqlx.toml",
+    "/CHANGELOG.md",
+    "/LICENSE-APACHE",
+    "/LICENSE-MIT",
+    "/README.md",
+]
 
 # `cargo binstall choreograph` downloads the binaries the release workflow attaches to each GitHub
 # Release instead of compiling.
@@ -35,9 +46,23 @@ anyhow = "1.0.105"
 # The HTTP server, with HTTP/1 only: no JSON, query, form or WebSocket extractors yet.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
+# `member list` prints a table.
+comfy-table = { version = "8.0.1", features = ["custom_styling"] }
 # Layers the settings: defaults, the file, the environment, then flags (`config.rs`).
 figment = { version = "0.10.19", features = ["toml", "env"] }
+# Random bytes for public ids and tokens, from the operating system.
+getrandom = "0.4.4"
+jiff = { version = "1.1.1", features = ["serde"] }
+# Reads and writes `jiff::Timestamp` columns in SQLite.
+jiff-sqlx = { version = "1.0.0", features = ["sqlite"] }
 serde = { version = "1.0.230", features = ["derive"] }
+# `--json` output.
+serde_json = "1.0.157"
+# Only the hash of a token is stored.
+sha2 = "0.11.3"
+# SQLite, compiled into the binary (the `sqlite` feature bundles it). `sqlx-toml` reads
+# `sqlx.toml`, which maps the time columns to jiff.
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate", "sqlx-toml"] }
 # Prints the merged settings in `config show`.
 toml = "1.2.3"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
