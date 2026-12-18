@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select \"id\", \"name\", \"authority\", \"created_at\", \"last_seen\"\n           from \"member\" order by \"created_at\", \"id\"",
+  "query": "select \"id\", \"name\", \"authority\", \"created_at\", \"last_seen\"\n           from \"member\" order by unixepoch(\"created_at\", 'subsec'), \"id\"",
   "describe": {
     "columns": [
       {
@@ -70,5 +70,5 @@
       true
     ]
   },
-  "hash": "0c179b0b2d3ddfe7a80c584976f8617bdf1e4e9e6157da46ac6035353e58de6a"
+  "hash": "9c525d4ed701b208bb8eaadb174a25487d486c36b96325245fec59486752c9b2"
 }

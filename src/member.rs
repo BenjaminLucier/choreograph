@@ -29,15 +29,24 @@ pub(crate) struct Member {
     pub(crate) last_seen: Option<Timestamp>,
 }
 
-/// A name the operator typed, checked: not empty, at most [`NAME_CHARS`] characters.
-pub(crate) fn check_name(name: &str) -> Result<&str> {
+/// Why a name was refused.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum NameError {
+    #[error("the name can't be empty")]
+    Empty,
+    #[error("the name is {chars} characters; the most is {NAME_CHARS}")]
+    TooLong { chars: usize },
+}
+
+/// A name someone gave, checked: not empty, at most [`NAME_CHARS`] characters.
+pub(crate) fn check_name(name: &str) -> Result<&str, NameError> {
     let name = name.trim();
     if name.is_empty() {
-        bail!("the name can't be empty");
+        return Err(NameError::Empty);
     }
     let chars = name.chars().count();
     if chars > NAME_CHARS {
-        bail!("the name is {chars} characters; the most is {NAME_CHARS}");
+        return Err(NameError::TooLong { chars });
     }
     Ok(name)
 }
@@ -85,11 +94,12 @@ pub(crate) async fn add(
     bail!("couldn't find an unused id after {ATTEMPTS} tries")
 }
 
-/// Every member, oldest first.
+/// Every member, oldest first. Ordered by the instant, not the stored text, whose fractional
+/// digits vary in length.
 pub(crate) async fn list(conn: &mut SqliteConnection) -> Result<Vec<Member>> {
     let rows = sqlx::query!(
         r#"select "id", "name", "authority", "created_at", "last_seen"
-           from "member" order by "created_at", "id""#
+           from "member" order by unixepoch("created_at", 'subsec'), "id""#
     )
     .fetch_all(conn)
     .await
@@ -154,11 +164,53 @@ pub(crate) async fn set_authority(
     Ok(done.rows_affected() > 0)
 }
 
+/// One member, or `None` when there is no such member.
+pub(crate) async fn get(conn: &mut SqliteConnection, id: &str) -> Result<Option<Member>> {
+    let row = sqlx::query!(
+        r#"select "id", "name", "authority", "created_at", "last_seen"
+           from "member" where "id" = $1"#,
+        id
+    )
+    .fetch_optional(conn)
+    .await
+    .context("reading the member")?;
+    Ok(row.map(|row| Member {
+        id: row.id,
+        name: row.name,
+        authority: row.authority,
+        created_at: row.created_at.into(),
+        last_seen: row.last_seen.map(Into::into),
+    }))
+}
+
+/// Records that the member was seen at `now`; whether there was such a member.
+pub(crate) async fn touch(conn: &mut SqliteConnection, id: &str, now: Timestamp) -> Result<bool> {
+    let done = sqlx::query!(
+        r#"update "member" set "last_seen" = $2 where "id" = $1"#,
+        id,
+        now.to_sqlx(),
+    )
+    .execute(conn)
+    .await
+    .context("recording the visit")?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Gives a member a new name, already checked with [`check_name`]; whether there was such a
+/// member.
+pub(crate) async fn set_name(conn: &mut SqliteConnection, id: &str, name: &str) -> Result<bool> {
+    let done = sqlx::query!(
+        r#"update "member" set "name" = $2 where "id" = $1"#,
+        id,
+        name
+    )
+    .execute(conn)
+    .await
+    .context("changing the name")?;
+    Ok(done.rows_affected() > 0)
+}
+
 /// The id of the member a presented token belongs to, by hashing it and looking the hash up.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the MCP endpoint authenticates with it")
-)]
 pub(crate) async fn id_for_token(
     conn: &mut SqliteConnection,
     token: &Token,
@@ -178,8 +230,8 @@ mod tests {
     use sqlx::SqlitePool;
 
     use super::{
-        Member, NAME_CHARS, add, check_name, id_for_token, list, remove, rotate_token,
-        set_authority,
+        Member, NAME_CHARS, add, check_name, get, id_for_token, list, remove, rotate_token,
+        set_authority, set_name, touch,
     };
     use crate::clock::Clock;
     use crate::credential::Token;
@@ -257,5 +309,55 @@ mod tests {
         };
         assert_eq!(members, vec![expected]);
         assert_eq!(members[0].created_at, now);
+    }
+
+    #[sqlx::test]
+    async fn a_member_is_read_back_seen_and_renamed_by_its_id(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let created = Clock::frozen("2026-12-17T10:00:00Z").now();
+        let seen = Clock::frozen("2026-12-17T10:05:00.5Z").now();
+        let (member, _) = add(&mut conn, created, None, true).await.unwrap();
+        assert_eq!(
+            get(&mut conn, &member.id).await.unwrap(),
+            Some(member.clone())
+        );
+
+        assert!(touch(&mut conn, &member.id, seen).await.unwrap());
+        assert!(set_name(&mut conn, &member.id, "Codex").await.unwrap());
+
+        let read = get(&mut conn, &member.id).await.unwrap().unwrap();
+        assert_eq!(read.last_seen, Some(seen));
+        assert_eq!(read.name.as_deref(), Some("Codex"));
+        assert!(read.authority);
+    }
+
+    #[sqlx::test]
+    async fn an_unknown_id_is_not_found_seen_or_renamed(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let now = Clock::frozen("2026-12-17T10:00:00Z").now();
+        assert_eq!(get(&mut conn, "m_000000").await.unwrap(), None);
+        assert!(!touch(&mut conn, "m_000000", now).await.unwrap());
+        assert!(!set_name(&mut conn, "m_000000", "x").await.unwrap());
+    }
+
+    #[sqlx::test]
+    async fn members_list_in_creation_order_whatever_the_fraction_digits(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        // Compared as text, "00.5Z" sorts before "00Z" ('.' is below 'Z') though it is later.
+        let first = Clock::frozen("2026-12-17T10:00:00Z").now();
+        let second = Clock::frozen("2026-12-17T10:00:00.5Z").now();
+        let third = Clock::frozen("2026-12-17T10:00:00.75Z").now();
+        let (a, _) = add(&mut conn, third, None, false).await.unwrap();
+        let (b, _) = add(&mut conn, first, None, false).await.unwrap();
+        let (c, _) = add(&mut conn, second, None, false).await.unwrap();
+
+        let ids: Vec<_> = list(&mut conn)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+
+        assert_eq!(ids, [b.id, c.id, a.id]);
     }
 }

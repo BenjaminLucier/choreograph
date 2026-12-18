@@ -55,6 +55,13 @@ getrandom = "0.4.4"
 jiff = { version = "1.1.1", features = ["serde"] }
 # Reads and writes `jiff::Timestamp` columns in SQLite.
 jiff-sqlx = { version = "1.0.0", features = ["sqlite"] }
+# The MCP server (`/mcp`), through the official SDK: the `#[tool]` macros, and Streamable HTTP as a
+# tower service that axum mounts. Default features are off to leave out chrono and the client.
+rmcp = { version = "3.13.0", default-features = false, features = [
+    "macros",
+    "server",
+    "transport-streamable-http-server",
+] }
 serde = { version = "1.0.230", features = ["derive"] }
 # `--json` output.
 serde_json = "1.0.157"
@@ -63,14 +70,24 @@ sha2 = "0.11.3"
 # SQLite, compiled into the binary (the `sqlite` feature bundles it). `sqlx-toml` reads
 # `sqlx.toml`, which maps the time columns to jiff.
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate", "sqlx-toml"] }
+# The error a tool answers with, which its code is read from.
+thiserror = "2.0.21"
 # Prints the merged settings in `config show`.
 toml = "1.2.3"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+# Stops the MCP server's open streams when the server shuts down.
+tokio-util = { version = "0.7.20", default-features = false }
 tracing = { version = "0.1.45", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["ansi", "env-filter", "fmt", "json"] }
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
+# The client the tests talk to `/mcp` with, through the same SDK.
+rmcp = { version = "3.13.0", default-features = false, features = [
+    "client",
+    "reqwest",
+    "transport-streamable-http-client-reqwest",
+] }
 # `Jail` sets environment variables and files for one test, and puts them back.
 figment = { version = "0.10.19", features = ["test"] }
 predicates = "3.1.3"

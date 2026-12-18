@@ -1,0 +1,460 @@
+//! `/mcp`, through the binary and an rmcp client, against a database in a temporary directory.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::process::{Child, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rmcp::model::{CallToolRequestParams, CallToolResult, ProtocolVersion};
+use rmcp::service::RunningService;
+use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::{ClientLifecycleMode, ClientServiceExt, RoleClient, ServiceExt};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+mod common;
+
+use common::choreograph;
+
+type Client = RunningService<RoleClient, ()>;
+
+/// A member made with `member add`.
+struct Issued {
+    id: String,
+    token: String,
+}
+
+/// A running `choreograph serve` on a free port, with its own database. Killed when dropped.
+struct Board {
+    dir: TempDir,
+    child: Child,
+    port: u16,
+    /// Every line the server has written to stdout so far.
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl Board {
+    /// Starts a server whose `choreograph.toml` holds `config`.
+    fn start(config: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("choreograph.toml"), config).unwrap();
+        let mut child = choreograph(dir.path())
+            .args(["serve", "--addr", "127.0.0.1:0"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let reader_log = Arc::clone(&log);
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                reader_log.lock().unwrap().push(line);
+            }
+        });
+        let mut board = Self {
+            dir,
+            child,
+            port: 0,
+            log,
+        };
+        board.port = board.port_it_listens_on();
+        board
+    }
+
+    /// Waits for the "listening" line and reads the port from it.
+    fn port_it_listens_on(&self) -> u16 {
+        let line = self.wait_for_log("listening");
+        let (_, rest) = line.split_once("addr=127.0.0.1:").unwrap();
+        rest.split_whitespace().next().unwrap().parse().unwrap()
+    }
+
+    /// The first log line containing `text`, waiting up to ten seconds for it.
+    fn wait_for_log(&self, text: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(line) = self.log().into_iter().find(|line| line.contains(text)) {
+                return line;
+            }
+            assert!(Instant::now() < deadline, "no log line with {text:?}");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    fn log(&self) -> Vec<String> {
+        self.log.lock().unwrap().clone()
+    }
+
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/mcp", self.port)
+    }
+
+    /// Runs `choreograph args...` in the board's directory and returns its stdout.
+    fn run(&self, args: &[&str]) -> String {
+        stdout(self.dir.path(), args)
+    }
+
+    fn add_member(&self, args: &[&str]) -> Issued {
+        let json = self.run(&[&["member", "add", "--json"], args].concat());
+        let value: Value = serde_json::from_str(&json).unwrap();
+        Issued {
+            id: value["id"].as_str().unwrap().to_owned(),
+            token: value["token"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    fn transport(&self, token: &str) -> impl rmcp::transport::Transport<RoleClient> + use<> {
+        let config = StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(token);
+        StreamableHttpClientTransport::from_config(config)
+    }
+
+    /// An rmcp client with `token`, started with the older `initialize` handshake and a session.
+    async fn connect(&self, token: &str) -> Client {
+        ().serve(self.transport(token)).await.unwrap()
+    }
+
+    /// The same, speaking the stateless revision of the protocol.
+    async fn connect_stateless(&self, token: &str) -> Client {
+        let lifecycle = ClientLifecycleMode::Discover {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+        };
+        ().serve_with_lifecycle(self.transport(token), lifecycle)
+            .await
+            .unwrap()
+    }
+
+    /// A raw HTTP request to `/mcp`; the reply's status line and headers.
+    fn post_raw(&self, authorization: Option<&str>) -> String {
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let auth = authorization.map_or_else(String::new, |v| format!("Authorization: {v}\r\n"));
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            stream,
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\n{auth}Content-Type: application/json\r\n\
+             Accept: application/json, text/event-stream\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        // The server may answer 401 and close before it has read the body, which resets the
+        // connection: what was read until then is the reply.
+        let mut reply = Vec::new();
+        let _ = stream.read_to_end(&mut reply);
+        String::from_utf8_lossy(&reply).into_owned()
+    }
+}
+
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Runs `choreograph args...` in `dir` and returns its stdout, failing the test if it fails.
+fn stdout(dir: &Path, args: &[&str]) -> String {
+    let output = choreograph(dir).args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Calls a tool and returns its whole result.
+async fn call(client: &Client, tool: &str, arguments: Value) -> CallToolResult {
+    let arguments = arguments.as_object().cloned().unwrap_or_default();
+    let params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
+    client.call_tool(params).await.unwrap()
+}
+
+/// A call that must have worked: its structured result.
+async fn ok(client: &Client, tool: &str, arguments: Value) -> Value {
+    let result = call(client, tool, arguments).await;
+    assert_ne!(result.is_error, Some(true), "{tool} failed: {result:?}");
+    result.structured_content.expect("a JSON result")
+}
+
+/// A call that must have been refused: its error code, after checking the body's shape.
+async fn refused(client: &Client, tool: &str, arguments: Value) -> String {
+    let result = call(client, tool, arguments).await;
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "{tool} should fail: {result:?}"
+    );
+    let body = result.structured_content.expect("a JSON body");
+    assert!(body["message"].as_str().is_some_and(|m| !m.is_empty()));
+    body["code"].as_str().unwrap().to_owned()
+}
+
+/// Section 8 of the spec, without the `> `.
+fn spec_instructions() -> String {
+    let spec = include_str!("../docs/spec.md");
+    let section = spec
+        .split("## 8. Suggested conventions")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .unwrap();
+    section
+        .lines()
+        .filter_map(|line| line.strip_prefix("> ").or_else(|| line.strip_prefix('>')))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const NO_LIMITS: &str = "";
+
+#[test]
+fn a_request_with_no_token_or_a_token_nobody_holds_gets_401() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+
+    for authorization in [
+        None,
+        Some("Bearer chg_nobody"),
+        Some("Basic abc"),
+        Some("Bearer"),
+    ] {
+        let reply = board.post_raw(authorization);
+        assert!(
+            reply.starts_with("HTTP/1.1 401"),
+            "{authorization:?}: {reply}"
+        );
+        assert!(reply.to_lowercase().contains("www-authenticate: bearer"));
+    }
+    let valid = board.post_raw(Some(&format!("Bearer {}", member.token)));
+    assert!(!valid.starts_with("HTTP/1.1 401"), "{valid}");
+}
+
+#[tokio::test]
+async fn a_client_with_no_token_a_wrong_token_or_a_rotated_one_cannot_connect() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let old = member.token.clone();
+    let new = board.run(&["member", "token", &member.id, "--json"]);
+    let new: Value = serde_json::from_str(&new).unwrap();
+
+    assert!(().serve(board.transport("")).await.is_err());
+    assert!(().serve(board.transport("chg_wrong")).await.is_err());
+    assert!(().serve(board.transport(&old)).await.is_err());
+    let client = board.connect(new["token"].as_str().unwrap()).await;
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_token_rotated_during_a_session_stops_working_at_the_next_call() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+    ok(&client, "board", json!({})).await;
+
+    board.run(&["member", "token", &member.id]);
+
+    let result = client.call_tool(CallToolRequestParams::new("board")).await;
+    assert!(result.is_err(), "{result:?}");
+}
+
+#[tokio::test]
+async fn the_tools_are_board_profile_and_status_and_the_instructions_are_the_specs() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+
+    let mut names: Vec<_> = client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["board", "profile", "status"]);
+
+    let info = client.peer_info().unwrap();
+    assert_eq!(
+        info.instructions.as_deref(),
+        Some(spec_instructions().as_str())
+    );
+}
+
+#[tokio::test]
+async fn status_replaces_the_whole_list_and_an_empty_list_clears_it() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "CI"]);
+    let client = board.connect(&member.token).await;
+
+    let first = ok(
+        &client,
+        "status",
+        json!({"entries": ["editing a.rs", "waiting on m_x"]}),
+    )
+    .await;
+    assert_eq!(first["status"], json!(["editing a.rs", "waiting on m_x"]));
+
+    let second = ok(&client, "status", json!({"entries": ["reading b.rs"]})).await;
+    assert_eq!(second["status"], json!(["reading b.rs"]));
+    let shown = ok(&client, "profile", json!({})).await;
+    assert_eq!(shown["status"], json!(["reading b.rs"]));
+
+    let cleared = ok(&client, "status", json!({"entries": []})).await;
+    assert_eq!(cleared["status"], json!([]));
+    let shown = ok(&client, "board", json!({})).await;
+    assert_eq!(shown["members"][0]["status"], json!([]));
+}
+
+#[tokio::test]
+async fn too_many_too_long_or_empty_entries_are_refused_and_change_nothing() {
+    let board = Board::start("[limits]\nstatus_entries = 3\nstatus_entry_chars = 10\n");
+    let member = board.add_member(&[]);
+    let client = board.connect(&member.token).await;
+    ok(&client, "status", json!({"entries": ["keep me"]})).await;
+
+    let many = refused(&client, "status", json!({"entries": ["a", "b", "c", "d"]})).await;
+    let long = refused(&client, "status", json!({"entries": ["12345678901"]})).await;
+    let empty = refused(&client, "status", json!({"entries": ["a", " "]})).await;
+
+    assert_eq!(
+        (many.as_str(), long.as_str(), empty.as_str()),
+        ("too_large", "too_large", "invalid")
+    );
+    let shown = ok(&client, "profile", json!({})).await;
+    assert_eq!(shown["status"], json!(["keep me"]));
+}
+
+#[tokio::test]
+async fn board_shows_every_member_with_its_status_authority_and_when_it_was_seen() {
+    let board = Board::start(NO_LIMITS);
+    let alice = board.add_member(&["--name", "Claude Code, billing", "--authority"]);
+    let bob = board.add_member(&["--name", "Codex, schema"]);
+    let idle = board.add_member(&[]);
+    let alice_client = board.connect(&alice.token).await;
+    let bob_client = board.connect(&bob.token).await;
+    ok(
+        &alice_client,
+        "status",
+        json!({"entries": ["editing src/billing"]}),
+    )
+    .await;
+    ok(&bob_client, "status", json!({"entries": ["a", "b"]})).await;
+
+    let shown = ok(&alice_client, "board", json!({})).await;
+
+    let members = shown["members"].as_array().unwrap();
+    assert_eq!(members.len(), 3);
+    let by_id = |id: &str| members.iter().find(|m| m["id"] == id).unwrap();
+    let (a, b, i) = (by_id(&alice.id), by_id(&bob.id), by_id(&idle.id));
+    assert_eq!(a["name"], "Claude Code, billing");
+    assert_eq!(a["authority"], true);
+    assert_eq!(a["status"], json!(["editing src/billing"]));
+    assert_eq!(b["authority"], false);
+    assert_eq!(b["status"], json!(["a", "b"]));
+    assert!(a["lastSeen"].as_str().unwrap().ends_with('Z'));
+    assert!(b["lastSeen"].is_string());
+    // Never connected: no name, no status, and not seen.
+    assert!(i["name"].is_null());
+    assert!(i["lastSeen"].is_null());
+    assert_eq!(i["status"], json!([]));
+    // A member's token and hash are never on the board.
+    assert!(!shown.to_string().contains(&alice.token));
+    assert!(members.iter().all(|m| m.get("tokenHash").is_none()));
+}
+
+#[tokio::test]
+async fn profile_renames_the_caller_and_refuses_a_name_of_65_characters() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "old"]);
+    let client = board.connect(&member.token).await;
+
+    let renamed = ok(
+        &client,
+        "profile",
+        json!({"name": "  Claude Code, billing  "}),
+    )
+    .await;
+    assert_eq!(renamed["id"], member.id.as_str());
+    assert_eq!(renamed["name"], "Claude Code, billing");
+    assert_eq!(renamed["authority"], false);
+
+    let long = refused(&client, "profile", json!({"name": "x".repeat(65)})).await;
+    let blank = refused(&client, "profile", json!({"name": "  "})).await;
+    assert_eq!((long.as_str(), blank.as_str()), ("too_large", "invalid"));
+    let same = ok(&client, "profile", json!({})).await;
+    assert_eq!(same["name"], "Claude Code, billing");
+    let fits = ok(&client, "profile", json!({"name": "x".repeat(64)})).await;
+    assert_eq!(fits["name"], "x".repeat(64));
+}
+
+#[tokio::test]
+async fn the_rate_limit_refuses_the_call_after_the_burst_and_only_for_that_member() {
+    // One token back per second, so the calls below, a few milliseconds apart, spend the burst.
+    let board = Board::start("[rate_limit]\nper_member_per_second = 1\nper_member_burst = 3\n");
+    let busy = board.add_member(&[]);
+    let other = board.add_member(&[]);
+    let client = board.connect(&busy.token).await;
+
+    for _ in 0..3 {
+        ok(&client, "board", json!({})).await;
+    }
+    assert_eq!(refused(&client, "board", json!({})).await, "rate_limited");
+    assert_eq!(
+        refused(&client, "status", json!({"entries": []})).await,
+        "rate_limited"
+    );
+
+    let other_client = board.connect(&other.token).await;
+    ok(&other_client, "board", json!({})).await;
+}
+
+#[tokio::test]
+async fn the_tools_work_over_the_stateless_protocol_too() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "stateless"]);
+    let client = board.connect_stateless(&member.token).await;
+
+    ok(&client, "status", json!({"entries": ["hello"]})).await;
+    let shown = ok(&client, "board", json!({})).await;
+
+    assert_eq!(shown["members"][0]["id"], member.id.as_str());
+    assert_eq!(shown["members"][0]["status"], json!(["hello"]));
+}
+
+#[tokio::test]
+async fn each_tool_call_writes_one_activity_line_and_no_token() {
+    let board = Board::start(NO_LIMITS);
+    let member = board.add_member(&["--name", "Codex, schema"]);
+    let client = board.connect(&member.token).await;
+
+    ok(
+        &client,
+        "status",
+        json!({"entries": ["editing src/schema.rs", "forged\nline"]}),
+    )
+    .await;
+    refused(&client, "profile", json!({"name": "x".repeat(65)})).await;
+
+    let line = board.wait_for_log("editing src/schema.rs");
+    assert!(
+        line.contains(&format!("{} (Codex, schema)", member.id)),
+        "{line}"
+    );
+    assert!(line.contains("status"), "{line}");
+    assert!(
+        line.contains("editing src/schema.rs | forged line"),
+        "{line}"
+    );
+    let refusal = board.wait_for_log("outcome=\"too_large\"");
+    assert!(refusal.contains("profile"), "{refusal}");
+    for line in board.log() {
+        assert!(
+            !line.contains(&member.token),
+            "a token reached the log: {line}"
+        );
+    }
+}

@@ -1,12 +1,18 @@
 //! `choreograph serve`: the HTTP server.
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result};
 use axum::Router;
+use axum::middleware::from_fn_with_state;
 use axum::routing::get;
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 
+use crate::app::AppState;
+use crate::clock::Clock;
 use crate::config::Config;
-use crate::db;
+use crate::{auth, db, mcp};
 
 /// Serves until Ctrl-C, then finishes the requests in flight.
 pub(crate) async fn run(config: &Config) -> Result<()> {
@@ -20,13 +26,17 @@ pub(crate) async fn run(config: &Config) -> Result<()> {
         .local_addr()
         .context("reading the listening address")?;
     tracing::info!(%addr, "listening");
-    axum::serve(listener, router())
-        .with_graceful_shutdown(async {
+    let app = Arc::new(AppState::new(pool.clone(), Clock::System, config));
+    let streams = CancellationToken::new();
+    axum::serve(listener, router(app, streams.clone()))
+        .with_graceful_shutdown(async move {
             // If the signal can't be watched, run until killed rather than stop at once.
             if tokio::signal::ctrl_c().await.is_err() {
                 std::future::pending::<()>().await;
             }
             tracing::info!("shutting down");
+            // An agent listening on an open stream would otherwise keep the shutdown waiting.
+            streams.cancel();
         })
         .await
         .context("serving")?;
@@ -34,6 +44,11 @@ pub(crate) async fn run(config: &Config) -> Result<()> {
     Ok(())
 }
 
-fn router() -> Router {
-    Router::new().route("/health", get(|| async { "ok" }))
+fn router(app: Arc<AppState>, streams: CancellationToken) -> Router {
+    let mcp = Router::new()
+        .route_service("/mcp", mcp::service(Arc::clone(&app), streams))
+        .layer(from_fn_with_state(app, auth::bearer));
+    Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .merge(mcp)
 }

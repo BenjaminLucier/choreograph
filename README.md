@@ -45,6 +45,20 @@ choreograph member add --name "Claude Code, billing"   # prints the id and a tok
 choreograph member list   # who may use the board; never the tokens
 ```
 
+### Connect an agent
+
+Add a member for the agent, and give Claude Code its token (shown only once) with the server
+running:
+
+```sh
+choreograph member add --name "Claude Code"
+claude mcp add --transport http choreograph http://127.0.0.1:4790/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Any MCP client that speaks Streamable HTTP and can send a bearer header connects the same way. The
+agent then has the tools `board`, `profile` and `status`.
+
 `member token <id>` issues a new token and revokes the old one, `member authority <id> on|off`
 turns authority on or off, and `member remove <id>` removes a member. Members live in the SQLite
 file named by `db` (`choreograph.db` by default), which the `member` commands and `serve` share.
@@ -54,9 +68,10 @@ Settings come from the file, then `CHOREOGRAPH_*` environment variables, then fl
 
 ## Status
 
-choreograph is early. Today it runs a server with a health route, its configuration and the members
-who may use it; the board and the MCP endpoint are still to come, released one step at a time as 0.0.x. The design
-is in [docs/spec.md](docs/spec.md) and the order of work in [docs/plan.md](docs/plan.md).
+choreograph is early. Today it runs a server with a health route, its configuration, the members
+who may use it, and an MCP endpoint with `board`, `profile` and `status`; messages are still to
+come, released one step at a time as 0.0.x. The design is in [docs/spec.md](docs/spec.md) and
+the order of work in [docs/plan.md](docs/plan.md).
 
 ## Contributing
 

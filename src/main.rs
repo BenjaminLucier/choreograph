@@ -1,13 +1,18 @@
 //! `choreograph`: an informal, headless Slack for agents. See `docs/spec.md`.
 
+mod app;
+mod auth;
 mod cli;
 mod clock;
 mod config;
 mod credential;
 mod db;
+mod mcp;
 mod member;
 mod member_command;
+mod rate_limit;
 mod serve;
+mod status;
 mod telemetry;
 mod theme;
 

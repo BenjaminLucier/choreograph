@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"status_entry\" (\"member_id\", \"position\", \"text\") values ($1, $2, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "f38443c5b5f569e80c42676a6f04a0cfb09cfe6c3c32bdd627ed6f9438069bcc"
+}

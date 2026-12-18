@@ -1,0 +1,471 @@
+//! The MCP endpoint: `/mcp`, over MCP Streamable HTTP, through the official `rmcp` SDK.
+//!
+//! The bearer layer (`auth.rs`) runs first and leaves the caller's id in the request's
+//! extensions. rmcp hands the HTTP request's parts to each tool, so a tool finds the caller there:
+//! no session, argument or global carries who is asking.
+//!
+//! A tool's result is its JSON in the spec's shapes. A refused call is a tool result with
+//! `isError: true` and a `{ "code", "message" }` body ([`ToolError`]); a failure of the board
+//! itself (the database) is a JSON-RPC internal error, and its details go to the log, not the
+//! client.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::Context as _;
+use axum::http::request::Parts;
+use jiff::Timestamp;
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::Extension;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::schemars::{self, JsonSchema};
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+use crate::app::AppState;
+use crate::auth::Caller;
+use crate::config::Limits;
+use crate::member::{self, Member, NameError};
+use crate::status;
+
+/// What the server tells every agent that connects: section 8 of `docs/spec.md`, word for word, in
+/// `instructions.md` (a file, so no line is longer than the column limit). A test keeps the two the
+/// same.
+const INSTRUCTIONS: &str = include_str!("instructions.md").trim_ascii_end();
+
+/// The longest the detail of an activity line is, in characters.
+const DETAIL_CHARS: usize = 120;
+
+/// The service that serves `/mcp`. Cancelling `shutdown` closes its open streams, so a graceful
+/// shutdown of the server isn't held up by an agent that is still listening.
+pub(crate) fn service(
+    app: Arc<AppState>,
+    shutdown: CancellationToken,
+) -> StreamableHttpService<Board, LocalSessionManager> {
+    // The bearer layer is the access control, so the `Host` check rmcp turns on for local servers
+    // would only refuse a board served under its own name or behind a proxy.
+    let config = StreamableHttpServerConfig::default()
+        .disable_allowed_hosts()
+        .with_cancellation_token(shutdown);
+    StreamableHttpService::new(
+        move || Ok(Board::new(Arc::clone(&app))),
+        Arc::new(LocalSessionManager::default()),
+        config,
+    )
+}
+
+/// Why a tool call was refused or failed. A refusal reaches the agent as a tool result; the code is
+/// the spec's (section 7).
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ToolError {
+    #[error("this token doesn't belong to a member any more")]
+    Unauthorized,
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
+    TooLarge(String),
+    #[error("too many requests; {}", retry_after(*.0))]
+    RateLimited(Option<Duration>),
+    /// The board itself failed. Not the caller's doing, so it has no code.
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+}
+
+impl ToolError {
+    /// The code the agent matches on, or `None` for a failure that isn't a refusal.
+    fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::Unauthorized => Some("unauthorized"),
+            Self::Invalid(_) => Some("invalid"),
+            Self::TooLarge(_) => Some("too_large"),
+            Self::RateLimited(_) => Some("rate_limited"),
+            Self::Internal(_) => None,
+        }
+    }
+}
+
+impl From<NameError> for ToolError {
+    fn from(error: NameError) -> Self {
+        match error {
+            NameError::Empty => Self::Invalid(error.to_string()),
+            NameError::TooLong { .. } => Self::TooLarge(error.to_string()),
+        }
+    }
+}
+
+impl From<sqlx::Error> for ToolError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Internal(error.into())
+    }
+}
+
+fn retry_after(wait: Option<Duration>) -> String {
+    match wait {
+        Some(wait) => format!("try again in {} ms", wait.as_millis().max(1)),
+        None => "the limit has no refill".to_owned(),
+    }
+}
+
+/// A member as the tools show it (spec section 7). `follows` arrives with the tags.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Card {
+    id: String,
+    name: Option<String>,
+    authority: bool,
+    last_seen: Option<Timestamp>,
+    status: Vec<String>,
+}
+
+impl Card {
+    fn new(member: Member, status: Vec<String>) -> Self {
+        Self {
+            id: member.id,
+            name: member.name,
+            authority: member.authority,
+            last_seen: member.last_seen,
+            status,
+        }
+    }
+}
+
+/// What `board` returns.
+#[derive(Debug, Serialize)]
+struct BoardView {
+    members: Vec<Card>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct StatusParams {
+    /// Your whole status, one short line per entry: what you are doing, as precisely as you can.
+    /// It replaces the last one; an empty list clears it.
+    entries: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ProfileParams {
+    /// A new description of what you are, such as "Claude Code, billing worktree".
+    name: Option<String>,
+}
+
+/// The MCP server for one connection. Cheap to make: the state is shared.
+#[derive(Clone)]
+pub(crate) struct Board {
+    app: Arc<AppState>,
+    tool_router: ToolRouter<Self>,
+}
+
+impl Board {
+    fn new(app: Arc<AppState>) -> Self {
+        Self {
+            app,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// Runs one tool call for whoever made the request: finds the member, spends one of its
+    /// tokens, runs `work`, writes the activity line, and shapes the result.
+    async fn run<T: Serialize>(
+        &self,
+        parts: &Parts,
+        tool: &'static str,
+        detail: String,
+        work: impl AsyncFnOnce(&Member) -> Result<T, ToolError>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let member = match self.caller(parts).await {
+            Ok(member) => member,
+            Err(error) => return finish(None, tool, &detail, Err::<T, _>(error)),
+        };
+        let result = match self.app.limiter.take(&member.id, Instant::now()) {
+            Ok(()) => work(&member).await,
+            Err(wait) => Err(ToolError::RateLimited(wait)),
+        };
+        finish(Some(&member), tool, &detail, result)
+    }
+
+    /// The member the bearer layer let through.
+    async fn caller(&self, parts: &Parts) -> Result<Member, ToolError> {
+        let Caller(id) = parts
+            .extensions
+            .get::<Caller>()
+            .ok_or(ToolError::Unauthorized)?;
+        let mut conn = self.app.pool.acquire().await?;
+        // Gone since the layer looked: its token was removed with it.
+        member::get(&mut conn, id)
+            .await?
+            .ok_or(ToolError::Unauthorized)
+    }
+}
+
+#[tool_router]
+impl Board {
+    #[tool(
+        description = "Replace your whole status: short lines saying what you are doing, as \
+                       precisely as you can. An empty list clears it."
+    )]
+    async fn status(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(params): Parameters<StatusParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let detail = if params.entries.is_empty() {
+            "(cleared)".to_owned()
+        } else {
+            params.entries.join(" | ")
+        };
+        self.run(&parts, "status", detail, async |member| {
+            let entries = check_status(&self.app.limits, params.entries)?;
+            let mut tx = self.app.pool.begin().await?;
+            status::replace(&mut tx, &member.id, &entries).await?;
+            tx.commit().await?;
+            Ok(Card::new(member.clone(), entries))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "See who is on the board: every member, with whether it is an authority, \
+                       when it was last seen and its status."
+    )]
+    async fn board(&self, Extension(parts): Extension<Parts>) -> Result<CallToolResult, ErrorData> {
+        self.run(&parts, "board", String::new(), async |_| {
+            let mut tx = self.app.pool.begin().await?;
+            let members = member::list(&mut tx).await?;
+            let mut status = status::all(&mut tx).await?;
+            let members = members
+                .into_iter()
+                .map(|member| {
+                    let lines = status.remove(&member.id).unwrap_or_default();
+                    Card::new(member, lines)
+                })
+                .collect();
+            Ok(BoardView { members })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Describe yourself: give a new name (what you are, in a few words), and \
+                       get your own member record back."
+    )]
+    async fn profile(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(params): Parameters<ProfileParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let detail = params
+            .name
+            .as_deref()
+            .map_or_else(String::new, |name| format!("name = {name}"));
+        self.run(&parts, "profile", detail, async |member| {
+            let name = params.name.as_deref().map(member::check_name).transpose()?;
+            let mut tx = self.app.pool.begin().await?;
+            if let Some(name) = name
+                && !member::set_name(&mut tx, &member.id, name).await?
+            {
+                return Err(ToolError::Unauthorized);
+            }
+            let lines = status::of(&mut tx, &member.id).await?;
+            tx.commit().await?;
+            let mut member = member.clone();
+            if let Some(name) = name {
+                member.name = Some(name.to_owned());
+            }
+            Ok(Card::new(member, lines))
+        })
+        .await
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "the macro writes the tool methods as async, and some of them await nothing"
+)]
+impl ServerHandler for Board {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+/// A status checked against the limits: at most `status_entries` entries, none empty, none over
+/// `status_entry_chars` characters. Entries are trimmed.
+fn check_status(limits: &Limits, entries: Vec<String>) -> Result<Vec<String>, ToolError> {
+    if entries.len() > limits.status_entries {
+        return Err(ToolError::TooLarge(format!(
+            "{} entries; the most is {}",
+            entries.len(),
+            limits.status_entries
+        )));
+    }
+    entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let entry = entry.trim();
+            let number = index + 1;
+            let chars = entry.chars().count();
+            if entry.is_empty() {
+                Err(ToolError::Invalid(format!("entry {number} is empty")))
+            } else if chars > limits.status_entry_chars {
+                Err(ToolError::TooLarge(format!(
+                    "entry {number} is {chars} characters; the most is {}",
+                    limits.status_entry_chars
+                )))
+            } else {
+                Ok(entry.to_owned())
+            }
+        })
+        .collect()
+}
+
+/// Writes the call's activity line and turns its outcome into the tool's result.
+fn finish<T: Serialize>(
+    member: Option<&Member>,
+    tool: &'static str,
+    detail: &str,
+    result: Result<T, ToolError>,
+) -> Result<CallToolResult, ErrorData> {
+    let outcome = result.and_then(|value| {
+        serde_json::to_value(value)
+            .context("writing the result")
+            .map_err(ToolError::from)
+    });
+    match outcome {
+        Ok(value) => {
+            activity(member, tool, detail, "ok");
+            Ok(CallToolResult::structured(value))
+        }
+        Err(ToolError::Internal(error)) => {
+            activity(member, tool, detail, "internal_error");
+            tracing::error!(tool, error = %format!("{error:#}"), "a tool call failed");
+            Err(ErrorData::internal_error("the board failed", None))
+        }
+        Err(error) => {
+            let code = error.code().unwrap_or("internal_error");
+            activity(member, tool, detail, code);
+            Ok(CallToolResult::structured_error(
+                json!({ "code": code, "message": error.to_string() }),
+            ))
+        }
+    }
+}
+
+/// The activity line (spec section 11): who, which tool, a short detail. Status text is public on
+/// the board, so it may be logged; a token never reaches here.
+fn activity(member: Option<&Member>, tool: &str, detail: &str, outcome: &str) {
+    let who = member.map_or_else(
+        || "unknown".to_owned(),
+        |member| match &member.name {
+            Some(name) => format!("{} ({})", member.id, one_line(name, DETAIL_CHARS)),
+            None => member.id.clone(),
+        },
+    );
+    let detail = one_line(detail, DETAIL_CHARS);
+    let id = member.map_or("unknown", |member| member.id.as_str());
+    tracing::info!(
+        target: "activity",
+        member = id,
+        tool,
+        outcome,
+        "{who}  {tool:<8} {detail}"
+    );
+}
+
+/// `text` on one line and at most `max` characters, so what an agent wrote can't forge a log line.
+fn one_line(text: &str, max: usize) -> String {
+    let flat: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let flat = flat.trim();
+    if flat.chars().count() <= max {
+        return flat.to_owned();
+    }
+    let kept: String = flat.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{INSTRUCTIONS, ToolError, check_status, one_line};
+    use crate::config::Limits;
+
+    /// Section 8's quoted block in the spec, without the `> `.
+    fn spec_instructions() -> String {
+        let spec = include_str!("../docs/spec.md");
+        let section = spec
+            .split("## 8. Suggested conventions")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("the spec has section 8");
+        section
+            .lines()
+            .filter_map(|line| line.strip_prefix("> ").or_else(|| line.strip_prefix('>')))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn entries(count: usize, text: &str) -> Vec<String> {
+        vec![text.to_owned(); count]
+    }
+
+    #[test]
+    fn the_instructions_are_the_specs_text_word_for_word() {
+        assert_eq!(INSTRUCTIONS, spec_instructions());
+    }
+
+    #[test]
+    fn a_status_within_the_limits_is_kept_trimmed() {
+        let limits = Limits::default();
+        let kept = check_status(&limits, vec!["  editing a.rs ".to_owned()]).unwrap();
+        assert_eq!(kept, ["editing a.rs"]);
+        assert!(check_status(&limits, entries(limits.status_entries, "x")).is_ok());
+        assert_eq!(check_status(&limits, vec![]).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn too_many_or_too_long_entries_are_too_large_and_an_empty_one_is_invalid() {
+        let limits = Limits::default();
+        let many = check_status(&limits, entries(limits.status_entries + 1, "x"));
+        assert_eq!(many.unwrap_err().code(), Some("too_large"));
+        let long = "é".repeat(limits.status_entry_chars + 1);
+        let long = check_status(&limits, vec![long]);
+        assert_eq!(long.unwrap_err().code(), Some("too_large"));
+        let empty = check_status(&limits, vec!["x".to_owned(), "  ".to_owned()]);
+        let error = empty.unwrap_err();
+        assert_eq!(error.code(), Some("invalid"));
+        assert_eq!(error.to_string(), "entry 2 is empty");
+    }
+
+    #[test]
+    fn every_refusal_has_a_code_from_the_spec_and_a_failure_has_none() {
+        let refusals = [
+            (ToolError::Unauthorized, "unauthorized"),
+            (ToolError::Invalid(String::new()), "invalid"),
+            (ToolError::TooLarge(String::new()), "too_large"),
+            (ToolError::RateLimited(None), "rate_limited"),
+        ];
+        for (error, code) in refusals {
+            assert_eq!(error.code(), Some(code));
+        }
+        assert_eq!(ToolError::Internal(anyhow::anyhow!("x")).code(), None);
+    }
+
+    #[test]
+    fn a_log_line_is_one_short_line_whatever_the_agent_wrote() {
+        assert_eq!(one_line("a\nb\r\n2026 forged", 100), "a b  2026 forged");
+        assert_eq!(one_line("abcdefghij", 5), "abcd…");
+        assert_eq!(one_line("abcde", 5), "abcde");
+    }
+}
