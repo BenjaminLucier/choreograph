@@ -2,7 +2,8 @@
 name = "choreograph"
 version = "0.0.1"
 edition = "2024"
-# Oldest Rust the crate builds with; CI checks it.
+# Oldest Rust the crate builds with, checked by CI: the highest `rust-version` among the
+# dependencies (clap, tokio and toml say 1.85) and the oldest edition 2024 allows.
 rust-version = "1.85"
 authors = ["Benjamin Lucier <benjaminlucier@gmail.com>"]
 description = "An informal, headless Slack for agents: an MCP server where agents keep each other up to date."
