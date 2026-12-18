@@ -9,6 +9,12 @@ The crate was published as `choreograph` up to 0.0.3 and as `choreography` from 
 
 ## [Unreleased]
 
+## [0.0.17](https://github.com/BenjaminLucier/choreography/compare/v0.0.16...v0.0.17) - 2026-12-18
+
+### Added
+
+- chat-style console with conversations, a public board and member pages ([#40](https://github.com/BenjaminLucier/choreography/pull/40))
+
 ## [0.0.16](https://github.com/BenjaminLucier/choreography/compare/v0.0.15...v0.0.16) - 2026-12-18
 
 ### Added
