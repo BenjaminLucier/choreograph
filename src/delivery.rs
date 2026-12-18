@@ -381,14 +381,43 @@ pub(crate) async fn inbox(
         .await
         .context("marking what is new seen")?;
     }
-    let pending = sqlx::query_scalar!(
+    let pending = pending_count(&mut *conn, member_id).await?;
+    let following = following_counts(conn, member_id).await?;
+    Ok(Inbox {
+        new: unseen
+            .into_iter()
+            .map(|row| Brief {
+                id: row.id,
+                from: Author {
+                    id: row.author_id,
+                    name: row.author_name,
+                },
+                short: row.short,
+            })
+            .collect(),
+        pending,
+        following,
+    })
+}
+
+/// How many messages for `member_id` are still pending: the `inbox`'s `pending`.
+pub(crate) async fn pending_count(conn: &mut SqliteConnection, member_id: &str) -> Result<i64> {
+    sqlx::query_scalar!(
         r#"select count(*) as "pending!: i64" from "delivery"
            where "member_id" = $1 and "acknowledged_at" is null"#,
         member_id
     )
-    .fetch_one(&mut *conn)
+    .fetch_one(conn)
     .await
-    .context("counting the pending messages")?;
+    .context("counting the pending messages")
+}
+
+/// For each tag `member_id` follows with any, how many public messages arrived since its last
+/// `read`: the `inbox`'s `following`.
+pub(crate) async fn following_counts(
+    conn: &mut SqliteConnection,
+    member_id: &str,
+) -> Result<std::collections::BTreeMap<String, i64>> {
     let counts = sqlx::query!(
         r#"select t."tag", count(*) as "count!: i64"
            from "message_tag" t
@@ -404,21 +433,22 @@ pub(crate) async fn inbox(
     .fetch_all(conn)
     .await
     .context("counting what is new in the followed tags")?;
-    Ok(Inbox {
-        new: unseen
-            .into_iter()
-            .map(|row| Brief {
-                id: row.id,
-                from: Author {
-                    id: row.author_id,
-                    name: row.author_name,
-                },
-                short: row.short,
-            })
-            .collect(),
-        pending,
-        following: counts.into_iter().map(|row| (row.tag, row.count)).collect(),
-    })
+    Ok(counts.into_iter().map(|row| (row.tag, row.count)).collect())
+}
+
+/// How many messages for `member_id` no response has carried yet: what its next response's
+/// `inbox.new` will hold (up to the page size). Unlike [`inbox`] it marks nothing seen, so the
+/// operator console can look without changing what the member is told.
+#[cfg(feature = "web")]
+pub(crate) async fn unseen_count(conn: &mut SqliteConnection, member_id: &str) -> Result<i64> {
+    sqlx::query_scalar!(
+        r#"select count(*) as "unseen!: i64" from "delivery"
+           where "member_id" = $1 and "seen_at" is null"#,
+        member_id
+    )
+    .fetch_one(conn)
+    .await
+    .context("counting the messages not carried yet")
 }
 
 #[cfg(test)]

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "select count(*) as \"unseen!: i64\" from \"delivery\"\n           where \"member_id\" = $1 and \"seen_at\" is null",
+  "describe": {
+    "columns": [
+      {
+        "name": "unseen!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4d485db69ce57e5f113199d3c3a84a81458c078df7e8497c7d3ffa823ce939cb"
+}

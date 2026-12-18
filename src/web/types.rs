@@ -10,7 +10,7 @@ use std::path::Path;
 
 use ts_rs::{Config, TS};
 
-use super::api::{MessageDetail, Problem, Thread, ThreadMessage};
+use super::api::{InboxCounts, MemberDetail, MessageDetail, Problem, Thread, ThreadMessage};
 use super::overview::Overview;
 use super::stream::{MemberView, Update};
 use crate::delivery::{Acknowledgement, Receipt, State};
@@ -38,6 +38,8 @@ fn generated() -> String {
         MessageDetail::decl(&cfg),
         ThreadMessage::decl(&cfg),
         Thread::decl(&cfg),
+        InboxCounts::decl(&cfg),
+        MemberDetail::decl(&cfg),
         Problem::decl(&cfg),
     ];
     for declaration in declarations {

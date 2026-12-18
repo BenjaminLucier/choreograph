@@ -289,6 +289,7 @@ fn the_console_is_served_on_loopback_with_a_policy_that_allows_nothing_external(
         "/api/events",
         "/api/messages/msg_7c2k3d4f5g",
         "/api/threads/msg_7c2k3d4f5g",
+        "/api/members/m_7c2k3d",
         "/assets/anything.js",
         "/members/m_7c2k3d",
     ] {
@@ -386,6 +387,7 @@ fn bound_to_another_address_only_mcp_and_health_are_served() {
         "/api/events",
         "/api/messages/msg_7c2k3d4f5g",
         "/api/threads/msg_7c2k3d4f5g",
+        "/api/members/m_7c2k3d",
         "/assets/anything.js",
         "/members/m_7c2k3d",
         "/theme.js",
@@ -731,12 +733,14 @@ async fn a_thread_is_every_message_oldest_first_with_its_acknowledgements() {
 
 #[cfg(feature = "web")]
 #[test]
-fn an_unknown_message_or_thread_is_a_problem_json_404_with_a_stable_code() {
+fn an_unknown_message_thread_or_member_is_a_problem_json_404_with_a_stable_code() {
     let board = Board::start("127.0.0.1:0");
     for (path, code) in [
         ("/api/messages/msg_0000000000", "message_not_found"),
         ("/api/messages/anything-at-all", "message_not_found"),
         ("/api/threads/msg_0000000000", "thread_not_found"),
+        ("/api/members/m_000000", "member_not_found"),
+        ("/api/members/anything-at-all", "member_not_found"),
     ] {
         let reply = board.get(path, &board.local());
         assert!(reply.starts_with("HTTP/1.1 404"), "{path}: {reply}");
@@ -753,6 +757,133 @@ fn an_unknown_message_or_thread_is_a_problem_json_404_with_a_stable_code() {
     // Only reading.
     let post = board.send("POST", "/api/messages/msg_0000000000", &board.local());
     assert!(post.starts_with("HTTP/1.1 405"), "{post}");
+    let post = board.send("POST", "/api/members/m_000000", &board.local());
+    assert!(post.starts_with("HTTP/1.1 405"), "{post}");
+}
+
+/// The ids of the messages in a list of a member's, in the order sent.
+fn ids_of(messages: &Value) -> Vec<String> {
+    messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[cfg(feature = "web")]
+#[tokio::test]
+async fn a_members_pending_list_follows_sends_and_acknowledgements_and_its_inbox_counts_agree() {
+    let board = Board::start("127.0.0.1:0");
+    let sender = board.add_member("sender, billing");
+    let receiver = board.add_member("receiver, schema");
+    let idle = board.add_member("never connects");
+    let a = board.connect(&sender.token).await;
+    let b = board.connect(&receiver.token).await;
+    call(&b, "profile", json!({ "follows": ["billing", "ops"] })).await;
+    call(
+        &b,
+        "status",
+        json!({ "entries": ["reading the schema", "idle soon"] }),
+    )
+    .await;
+    let path = format!("/api/members/{}", receiver.id);
+
+    // Nothing for it yet.
+    let (status, content_type, empty) = board.api(&path);
+    assert_eq!((status, content_type.as_str()), (200, "application/json"));
+    assert_eq!(empty["id"], json!(receiver.id));
+    assert_eq!(empty["name"], "receiver, schema");
+    assert_eq!(empty["authority"], false);
+    assert_eq!(empty["follows"], json!(["billing", "ops"]));
+    assert_eq!(empty["status"], json!(["reading the schema", "idle soon"]));
+    assert!(
+        empty["lastSeen"].as_str().unwrap().ends_with('Z'),
+        "{empty}"
+    );
+    assert_eq!(
+        empty["inbox"],
+        json!({ "new": 0, "pending": 0, "following": {} })
+    );
+    assert_eq!(empty["pending"], json!([]));
+    assert_eq!(empty["sent"], json!([]));
+
+    let first = call(&a, "send", json!({ "short": "first", "to": [receiver.id] })).await;
+    let second = call(
+        &a,
+        "send",
+        json!({ "short": "second", "to": [receiver.id] }),
+    )
+    .await;
+    let public = call(&a, "send", json!({ "short": "news", "tags": ["billing"] })).await;
+    let [first, second, public] = [first, second, public].map(|sent| sent["id"].to_string());
+    let [first, second, public] =
+        [first, second, public].map(|quoted| serde_json::from_str::<String>(&quoted).unwrap());
+
+    // Newest first; the public message isn't for it, but its tag is followed.
+    let (_, _, member) = board.api(&path);
+    assert_eq!(ids_of(&member["pending"]), [second.clone(), first.clone()]);
+    assert_eq!(member["pending"][0]["short"], "second");
+    assert_eq!(member["pending"][0]["from"]["id"], json!(sender.id));
+    assert_eq!(
+        member["inbox"],
+        json!({ "new": 2, "pending": 2, "following": { "billing": 1 } })
+    );
+    // Looking changes nothing: the same again, and then the member's own result agrees.
+    let (_, _, again) = board.api(&path);
+    assert_eq!(again["inbox"], member["inbox"]);
+    let result = call(&b, "board", json!({})).await;
+    let inbox = &result["inbox"];
+    assert_eq!(inbox["new"].as_array().unwrap().len(), 2);
+    assert_eq!(inbox["pending"], member["inbox"]["pending"]);
+    assert_eq!(inbox["following"], member["inbox"]["following"]);
+    // Carried now, so nothing is new; both still wait for an acknowledgement.
+    let (_, _, member) = board.api(&path);
+    assert_eq!(
+        member["inbox"],
+        json!({ "new": 0, "pending": 2, "following": { "billing": 1 } })
+    );
+
+    // Acknowledging one shrinks the list.
+    call(&b, "acknowledge", json!({ "ids": [first], "emoji": "👀" })).await;
+    let (_, _, member) = board.api(&path);
+    assert_eq!(ids_of(&member["pending"]), [second.clone()]);
+    let result = call(&b, "board", json!({})).await;
+    assert_eq!(result["inbox"]["pending"], member["inbox"]["pending"]);
+    assert_eq!(member["inbox"]["pending"], 1);
+
+    // A reply acknowledges what it answers, and is something the member sent.
+    let reply = call(&b, "send", json!({ "short": "done", "reply_to": second })).await;
+    let reply = reply["id"].as_str().unwrap().to_owned();
+    let (_, _, member) = board.api(&path);
+    assert_eq!(member["pending"], json!([]));
+    assert_eq!(member["inbox"]["pending"], 0);
+    assert_eq!(ids_of(&member["sent"]), [reply.clone()]);
+    assert_eq!(member["sent"][0]["replyTo"], json!(second));
+
+    // What the sender sent, newest first, public and private alike; and a member that never made
+    // a request has no last seen.
+    let (_, _, sender_view) = board.api(&format!("/api/members/{}", sender.id));
+    assert_eq!(
+        ids_of(&sender_view["sent"]),
+        [public.clone(), second.clone(), first.clone()]
+    );
+    assert_eq!(sender_view["sent"][1]["to"], json!([receiver.id]));
+    assert_eq!(sender_view["sent"][0]["to"], Value::Null);
+    let (_, _, quiet) = board.api(&format!("/api/members/{}", idle.id));
+    assert_eq!(quiet["lastSeen"], Value::Null);
+    assert_eq!(quiet["status"], json!([]));
+    assert_eq!(quiet["follows"], json!([]));
+
+    // No token, or hash of one, in anything.
+    for issued in [&sender, &receiver, &idle] {
+        let (_, _, view) = board.api(&format!("/api/members/{}", issued.id));
+        for text in [view.to_string(), member.to_string()] {
+            assert!(!text.contains(issued.token.as_str()));
+            assert!(!text.to_lowercase().contains("token"));
+            assert!(!text.to_lowercase().contains("hash"));
+        }
+    }
 }
 
 #[cfg(feature = "web")]
@@ -794,6 +925,7 @@ fn without_the_web_feature_only_mcp_and_health_are_served_even_on_loopback() {
         "/api/events",
         "/api/messages/msg_7c2k3d4f5g",
         "/api/threads/msg_7c2k3d4f5g",
+        "/api/members/m_7c2k3d",
         "/assets/anything.js",
         "/members/m_7c2k3d",
         "/theme.js",

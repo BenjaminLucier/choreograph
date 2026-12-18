@@ -939,6 +939,75 @@ pub(crate) async fn pending(conn: &mut SqliteConnection, member_id: &str) -> Res
     .collect()
 }
 
+/// The messages for `member_id` that it has not acknowledged, newest first, at most `limit`: the
+/// operator console's look at what is waiting for a member. The total is
+/// [`delivery::pending_count`].
+#[cfg(feature = "web")]
+pub(crate) async fn pending_newest(
+    conn: &mut SqliteConnection,
+    member_id: &str,
+    limit: i64,
+) -> Result<Vec<Message>> {
+    sqlx::query_as!(
+        Row,
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
+                  (select json_group_array(t."tag") from "message_tag" t
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
+           from "delivery" d
+           join "message" m on m."seq" = d."message_seq"
+           left join "member" a on a."id" = m."author_id"
+           where d."member_id" = $1 and d."acknowledged_at" is null
+           order by m."seq" desc limit $2"#,
+        member_id,
+        limit
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the pending messages")?
+    .into_iter()
+    .map(Row::into_message)
+    .collect()
+}
+
+/// The messages `member_id` wrote, private ones included, newest first, at most `limit`: by
+/// `seq`, never by the time text.
+#[cfg(feature = "web")]
+pub(crate) async fn sent_by(
+    conn: &mut SqliteConnection,
+    member_id: &str,
+    limit: i64,
+) -> Result<Vec<Message>> {
+    sqlx::query_as!(
+        Row,
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
+                  (select json_group_array(t."tag") from "message_tag" t
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
+           from "message" m left join "member" a on a."id" = m."author_id"
+           where m."author_id" = $1
+           order by m."seq" desc limit $2"#,
+        member_id,
+        limit
+    )
+    .fetch_all(conn)
+    .await
+    .context("reading the messages the member sent")?
+    .into_iter()
+    .map(Row::into_message)
+    .collect()
+}
+
 /// What one page of the following list holds.
 #[derive(Debug, Default)]
 pub(crate) struct Page {
