@@ -968,3 +968,30 @@ async fn messages_sent_in_quick_succession_keep_their_order() {
     let expected: Vec<_> = sent.iter().rev().take(20).map(|id| json!(id)).collect();
     assert_eq!(newest, expected);
 }
+
+#[tokio::test]
+async fn read_returns_at_most_100_followed_messages_then_the_rest_with_none_lost_or_repeated() {
+    let board = Board::start("[rate_limit]\nper_member_burst = 500\n");
+    let (_, reader) = follower(&board, &["t"]).await;
+    let (_, writer) = follower(&board, &[]).await;
+    let mut sent = Vec::new();
+    for n in 0..105 {
+        let message = ok(
+            &writer,
+            "send",
+            json!({"short": format!("m{n}"), "tags": ["t"]}),
+        )
+        .await;
+        sent.push(message["id"].as_str().unwrap().to_owned());
+    }
+
+    let first = ok(&reader, "read", json!({})).await;
+    let second = ok(&reader, "read", json!({})).await;
+    let third = ok(&reader, "read", json!({})).await;
+
+    assert_eq!(ids_under(&first, "t"), sent[..100]);
+    assert_eq!(first["more"], true);
+    assert_eq!(ids_under(&second, "t"), sent[100..]);
+    assert!(second.get("more").is_none(), "{second}");
+    assert_eq!(third["following"], json!({}));
+}

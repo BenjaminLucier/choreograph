@@ -1,11 +1,22 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\", m.\"full_chars\",\n                  m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"seq\" > $2 and m.\"author_id\" <> $1\n             and exists (select 1 from \"message_tag\" t\n                         join \"member_follow\" f on f.\"tag\" = t.\"tag\"\n                         where t.\"message_seq\" = m.\"seq\" and f.\"member_id\" = $1)\n           order by m.\"seq\"",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\", m.\"full_chars\",\n                  m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "seq",
         "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "name": "id",
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -16,7 +27,7 @@
       },
       {
         "name": "author_id",
-        "ordinal": 1,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "author_name",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "short",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "full_chars",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "sent_at",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Datetime",
         "origin": {
           "Table": {
@@ -71,15 +82,16 @@
       },
       {
         "name": "tags!: String",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": "Expression"
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
+      false,
       false,
       false,
       true,
@@ -89,5 +101,5 @@
       true
     ]
   },
-  "hash": "d831643724224e88c84b2dcb13fca18ea91a6f6a268a207375c55e9dc322d6f4"
+  "hash": "3d6bad498da1a5240fcc338b13d353b2d15b96b5c37c0eef20a4a729a79b8346"
 }

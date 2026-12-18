@@ -170,6 +170,7 @@ fn is_tag(tag: &str) -> bool {
 
 /// One message as the queries read it, before its tags are parsed.
 struct Row {
+    seq: i64,
     id: String,
     author_id: String,
     author_name: Option<String>,
@@ -273,7 +274,7 @@ pub(crate) async fn add(
 pub(crate) async fn recent(conn: &mut SqliteConnection, limit: i64) -> Result<Vec<Message>> {
     sqlx::query_as!(
         Row,
-        r#"select m."id", m."author_id", a."name" as "author_name", m."short", m."full_chars",
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short", m."full_chars",
                   m."sent_at",
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String"
@@ -306,7 +307,7 @@ pub(crate) async fn full(conn: &mut SqliteConnection, ids: &[String]) -> Result<
     let ids_json = serde_json::to_string(ids).context("writing the ids")?;
     let rows = sqlx::query_as!(
         Row,
-        r#"select m."id", m."author_id", a."name" as "author_name", m."short", m."full_chars",
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short", m."full_chars",
                   m."sent_at",
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String"
@@ -348,19 +349,32 @@ pub(crate) async fn latest_seq(conn: &mut SqliteConnection) -> Result<i64> {
         .context("finding the newest message")
 }
 
-/// The public messages after `cursor` that carry a tag `member_id` follows and weren't written by
-/// it, oldest first, grouped by tag. A message with several followed tags is under the first of
-/// them alphabetically, so it comes once.
+/// What one page of the following list holds.
+#[derive(Debug, Default)]
+pub(crate) struct Page {
+    /// The messages, oldest first within each tag.
+    pub(crate) following: Following,
+    /// The `seq` of the last message the page passed, or `None` when it held none.
+    last_seq: Option<i64>,
+    /// Whether more messages are waiting after this page.
+    pub(crate) more: bool,
+}
+
+/// At most `limit` of the public messages after `cursor` that carry a tag `member_id` follows and
+/// weren't written by it, oldest first, grouped by tag. A message with several followed tags is
+/// under the first of them alphabetically, so it comes once.
 pub(crate) async fn following_after(
     conn: &mut SqliteConnection,
     member_id: &str,
     follows: &[String],
     cursor: i64,
-) -> Result<Following> {
+    limit: i64,
+) -> Result<Page> {
+    // One more than the page, to know whether there is another.
     let rows = sqlx::query_as!(
         Row,
-        r#"select m."id", m."author_id", a."name" as "author_name", m."short", m."full_chars",
-                  m."sent_at",
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String"
            from "message" m left join "member" a on a."id" = m."author_id"
@@ -368,36 +382,55 @@ pub(crate) async fn following_after(
              and exists (select 1 from "message_tag" t
                          join "member_follow" f on f."tag" = t."tag"
                          where t."message_seq" = m."seq" and f."member_id" = $1)
-           order by m."seq""#,
+           order by m."seq" limit $3"#,
         member_id,
-        cursor
+        cursor,
+        limit.saturating_add(1)
     )
     .fetch_all(conn)
     .await
     .context("reading what the member follows")?;
-    let mut grouped = Following::new();
-    for row in rows {
+    let mut page = Page {
+        more: rows.len() > usize::try_from(limit).unwrap_or(usize::MAX),
+        ..Page::default()
+    };
+    for row in rows
+        .into_iter()
+        .take(usize::try_from(limit).unwrap_or(usize::MAX))
+    {
+        page.last_seq = Some(row.seq);
         let message = row.into_message()?;
         // The tags are sorted, so the first one followed is the first alphabetically.
         if let Some(tag) = message.tags.iter().find(|tag| follows.contains(tag)) {
-            grouped.entry(tag.clone()).or_default().push(message);
+            page.following.entry(tag.clone()).or_default().push(message);
         }
     }
-    Ok(grouped)
+    Ok(page)
 }
 
-/// What `read` returns without ids: the following list since the member's cursor, then the cursor
-/// moved past everything sent so far. Run it in a transaction that took the write lock first
+/// What `read` returns without ids: up to `limit` messages of the following list since the
+/// member's cursor, then the cursor moved past them. When that is everything there is, the cursor
+/// goes to the newest message on the board; otherwise only past the last one returned, and the
+/// page says there is more. Run it in a transaction that took the write lock first
 /// (`begin immediate`), so no message lands between reading the list and moving the cursor.
-pub(crate) async fn catch_up(conn: &mut SqliteConnection, member_id: &str) -> Result<Following> {
+pub(crate) async fn catch_up(
+    conn: &mut SqliteConnection,
+    member_id: &str,
+    limit: i64,
+) -> Result<Page> {
     let cursor = follow::cursor(conn, member_id).await?;
     let follows = follow::of(conn, member_id).await?;
     let latest = latest_seq(conn).await?;
-    let following = following_after(conn, member_id, &follows, cursor).await?;
-    if latest > cursor {
-        follow::set_cursor(conn, member_id, latest).await?;
+    let page = following_after(conn, member_id, &follows, cursor, limit).await?;
+    let moved = if page.more {
+        page.last_seq.unwrap_or(cursor)
+    } else {
+        latest
+    };
+    if moved > cursor {
+        follow::set_cursor(conn, member_id, moved).await?;
     }
-    Ok(following)
+    Ok(page)
 }
 
 #[cfg(test)]
@@ -645,10 +678,11 @@ mod tests {
         .await
         .unwrap();
 
-        let got = following_after(&mut conn, &reader.id, &follows, 0)
+        let got = following_after(&mut conn, &reader.id, &follows, 0, 100)
             .await
             .unwrap();
 
+        let got = got.following;
         let ids = |tag: &str| got[tag].iter().map(|m| m.id.clone()).collect::<Vec<_>>();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(ids("billing"), [a.id, both.id]);
@@ -672,12 +706,12 @@ mod tests {
             .await
             .unwrap();
 
-        let got = following_after(&mut conn, &reader.id, &follows, passed)
+        let got = following_after(&mut conn, &reader.id, &follows, passed, 100)
             .await
             .unwrap();
 
         assert_eq!(
-            got["x"].iter().map(|m| &m.id).collect::<Vec<_>>(),
+            got.following["x"].iter().map(|m| &m.id).collect::<Vec<_>>(),
             [&new.id]
         );
     }
@@ -698,14 +732,61 @@ mod tests {
             .await
             .unwrap();
 
-        let first = catch_up(&mut conn, &reader.id).await.unwrap();
-        let again = catch_up(&mut conn, &reader.id).await.unwrap();
+        let first = catch_up(&mut conn, &reader.id, 100).await.unwrap();
+        let again = catch_up(&mut conn, &reader.id, 100).await.unwrap();
 
-        assert_eq!(first["x"].len(), 1);
-        assert!(again.is_empty());
+        assert_eq!(first.following["x"].len(), 1);
+        assert!(again.following.is_empty());
         assert_eq!(
             follow::cursor(&mut conn, &reader.id).await.unwrap(),
             super::latest_seq(&mut conn).await.unwrap()
+        );
+    }
+
+    #[sqlx::test]
+    async fn catching_up_in_pages_moves_the_cursor_only_past_what_was_returned(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let reader = member(&pool, "reader").await;
+        let writer = member(&pool, "writer").await;
+        let now = Clock::frozen("2026-12-17T10:00:00Z").now();
+        follow::replace(&mut conn, &reader.id, &tags(&["x"]))
+            .await
+            .unwrap();
+        let mut sent = Vec::new();
+        for n in 0..5 {
+            let message = add(
+                &mut conn,
+                now,
+                &writer,
+                &draft(&format!("m{n}"), None, &["x"]),
+            )
+            .await
+            .unwrap();
+            sent.push(message.id);
+        }
+
+        let mut got = Vec::new();
+        let mut pages = Vec::new();
+        loop {
+            let page = catch_up(&mut conn, &reader.id, 2).await.unwrap();
+            pages.push((
+                page.following.values().map(Vec::len).sum::<usize>(),
+                page.more,
+            ));
+            got.extend(page.following.into_values().flatten().map(|m| m.id));
+            if !pages.last().unwrap().1 {
+                break;
+            }
+        }
+
+        assert_eq!(pages, [(2, true), (2, true), (1, false)]);
+        assert_eq!(got, sent);
+        assert!(
+            catch_up(&mut conn, &reader.id, 2)
+                .await
+                .unwrap()
+                .following
+                .is_empty()
         );
     }
 }

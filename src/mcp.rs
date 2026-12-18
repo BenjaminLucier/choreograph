@@ -44,6 +44,9 @@ const INSTRUCTIONS: &str = include_str!("instructions.md").trim_ascii_end();
 /// How many of the latest public messages `board` shows.
 const RECENT_MESSAGES: i64 = 20;
 
+/// The most followed messages one `read` without ids returns; the rest wait for the next read.
+const FOLLOWING_PER_READ: i64 = 100;
+
 /// The most messages one `read(ids)` returns in full.
 const MOST_IDS: usize = 50;
 
@@ -213,6 +216,9 @@ enum Read {
         #[serde(rename = "forYou")]
         for_you: Vec<Message>,
         following: Following,
+        /// Present, and true, when more followed messages are waiting: read again.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
     },
     /// With ids: those messages in full.
     Fetched {
@@ -311,7 +317,8 @@ impl Board {
 
     #[tool(
         description = "Read what you missed: public messages with a tag you follow that arrived \
-                       since your last read, grouped by tag, each once. Give `ids` to get those \
+                       since your last read, grouped by tag, each once, at most 100 at a time: `more` says to read again. \
+                       Give `ids` to get those \
                        messages in full instead."
     )]
     async fn read(
@@ -328,11 +335,12 @@ impl Board {
                 // Taking the write lock first keeps another sender from landing a message between
                 // the list and the cursor.
                 let mut tx = self.app.pool.begin_with("begin immediate").await?;
-                let following = message::catch_up(&mut tx, &member.id).await?;
+                let page = message::catch_up(&mut tx, &member.id, FOLLOWING_PER_READ).await?;
                 tx.commit().await?;
                 Ok(Read::Missed {
                     for_you: Vec::new(),
-                    following,
+                    following: page.following,
+                    more: page.more,
                 })
             }
             Some(ids) => {

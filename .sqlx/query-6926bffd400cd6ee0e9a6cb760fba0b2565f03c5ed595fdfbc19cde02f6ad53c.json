@@ -1,11 +1,22 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\", m.\"full_chars\",\n                  m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\", m.\"full_chars\",\n                  m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           order by m.\"seq\" desc limit $1",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "seq",
         "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "name": "id",
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -16,7 +27,7 @@
       },
       {
         "name": "author_id",
-        "ordinal": 1,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "author_name",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "short",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "full_chars",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "sent_at",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Datetime",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "tags!: String",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": "Expression"
       }
@@ -82,6 +93,7 @@
     "nullable": [
       false,
       false,
+      false,
       true,
       false,
       true,
@@ -89,5 +101,5 @@
       true
     ]
   },
-  "hash": "1c172f544a5ecf57e202318c1bfadd573d1de6b5e8a61e547a7081f60860c940"
+  "hash": "6926bffd400cd6ee0e9a6cb760fba0b2565f03c5ed595fdfbc19cde02f6ad53c"
 }
