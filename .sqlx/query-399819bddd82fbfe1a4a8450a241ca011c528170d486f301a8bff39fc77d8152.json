@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "select count(*) from \"message_tag\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "count(*)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "399819bddd82fbfe1a4a8450a241ca011c528170d486f301a8bff39fc77d8152"
+}

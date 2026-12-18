@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"retired_member_id\" (\"id\", \"retired_at\")\n               values ('m_aaaaaa', '2026-12-17T10:00:00Z')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "2c9be8f00473688c3b7518ca029c9b27853d30276b9471cba2c1c9ba4a835954"
+}

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"thread_id\", \"reply_to_id\" from \"message\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "thread_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "name": "reply_to_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "reply_to_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "066d9609a598fc15260e55b8613cfa3008129863e341b18de89c36b2fde96317"
+}

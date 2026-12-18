@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"short\" from \"message\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "short",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "short"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "75af421b9e73d57988750cd27dc4b531a6b3ada080c42d4243e506c9414868c8"
+}

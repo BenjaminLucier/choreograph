@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use crate::app::AppState;
 use crate::clock::Clock;
 use crate::config::Config;
-use crate::{auth, db, mcp};
+use crate::{auth, db, mcp, retention};
 
 /// Serves until Ctrl-C, then finishes the requests in flight.
 pub(crate) async fn run(config: &Config) -> Result<()> {
@@ -28,6 +28,13 @@ pub(crate) async fn run(config: &Config) -> Result<()> {
     tracing::info!(%addr, "listening");
     let app = Arc::new(AppState::new(pool.clone(), Clock::System, config));
     let streams = CancellationToken::new();
+    // Removes what has aged out; none with `forever`. Stopped by the same signal as the streams.
+    let retention = retention::start(
+        pool.clone(),
+        Clock::System,
+        config.retention,
+        streams.clone(),
+    );
     axum::serve(listener, router(app, streams.clone()))
         .with_graceful_shutdown(async move {
             // If the signal can't be watched, run until killed rather than stop at once.
@@ -40,6 +47,10 @@ pub(crate) async fn run(config: &Config) -> Result<()> {
         })
         .await
         .context("serving")?;
+    // A pass in the middle of a batch finishes it before the database closes.
+    if let Some(retention) = retention {
+        retention.await.context("stopping the retention task")?;
+    }
     pool.close().await;
     Ok(())
 }

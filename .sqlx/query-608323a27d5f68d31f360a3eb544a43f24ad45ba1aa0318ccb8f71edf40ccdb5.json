@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "delete from \"message\" where \"seq\" in (\n               select m.\"seq\" from \"message\" m\n               where unixepoch(m.\"sent_at\", 'subsec') < unixepoch($1, 'subsec')\n                 and not exists (select 1 from \"delivery\" d\n                                 where d.\"message_seq\" = m.\"seq\" and d.\"acknowledged_at\" is null)\n               limit $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "608323a27d5f68d31f360a3eb544a43f24ad45ba1aa0318ccb8f71edf40ccdb5"
+}

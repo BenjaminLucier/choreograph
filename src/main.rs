@@ -16,6 +16,8 @@ mod member_command;
 mod mention;
 mod message;
 mod rate_limit;
+mod retention;
+mod search;
 mod serve;
 mod status;
 mod telemetry;

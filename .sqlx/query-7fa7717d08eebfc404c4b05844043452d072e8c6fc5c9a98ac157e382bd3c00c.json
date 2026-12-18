@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"message_search\" (\"message_search\", \"rank\")\n               values ('integrity-check', 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "7fa7717d08eebfc404c4b05844043452d072e8c6fc5c9a98ac157e382bd3c00c"
+}

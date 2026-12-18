@@ -41,7 +41,30 @@ impl Board {
     fn start(config: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("choreography.toml"), config).unwrap();
-        let mut child = choreography(dir.path())
+        let (child, log) = Self::spawn(dir.path());
+        let mut board = Self {
+            dir,
+            child,
+            port: 0,
+            log,
+        };
+        board.port = board.port_it_listens_on();
+        board
+    }
+
+    /// Stops the server and starts another on the same database, with `config` in place of the
+    /// old one. Members and messages stay; clients of the old server are gone.
+    fn restart(&mut self, config: &str) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        std::fs::write(self.dir.path().join("choreography.toml"), config).unwrap();
+        (self.child, self.log) = Self::spawn(self.dir.path());
+        self.port = self.port_it_listens_on();
+    }
+
+    /// `choreography serve` in `dir` on a free port, and what it writes to stdout.
+    fn spawn(dir: &Path) -> (Child, Arc<Mutex<Vec<String>>>) {
+        let mut child = choreography(dir)
             .args(["serve", "--addr", "127.0.0.1:0"])
             .stdout(Stdio::piped())
             .spawn()
@@ -54,14 +77,7 @@ impl Board {
                 reader_log.lock().unwrap().push(line);
             }
         });
-        let mut board = Self {
-            dir,
-            child,
-            port: 0,
-            log,
-        };
-        board.port = board.port_it_listens_on();
-        board
+        (child, log)
     }
 
     /// Waits for the "listening" line and reads the port from it.
@@ -272,7 +288,7 @@ async fn a_token_rotated_during_a_session_stops_working_at_the_next_call() {
 }
 
 #[tokio::test]
-async fn the_tools_are_the_six_so_far_and_the_instructions_are_the_specs() {
+async fn the_tools_are_the_seven_and_the_instructions_are_the_specs() {
     let board = Board::start(NO_LIMITS);
     let member = board.add_member(&[]);
     let client = board.connect(&member.token).await;
@@ -287,7 +303,15 @@ async fn the_tools_are_the_six_so_far_and_the_instructions_are_the_specs() {
     names.sort();
     assert_eq!(
         names,
-        ["acknowledge", "board", "profile", "read", "send", "status"]
+        [
+            "acknowledge",
+            "board",
+            "profile",
+            "read",
+            "search",
+            "send",
+            "status"
+        ]
     );
 
     let info = client.peer_info().unwrap();
@@ -794,6 +818,24 @@ async fn read_with_ids_returns_the_full_text_and_full_chars_only_when_there_is_o
     assert_eq!(read["notFound"], json!(["msg_0000000000"]));
     let all_found = ok(&client, "read", json!({"ids": [short_id]})).await;
     assert!(all_found.get("notFound").is_none(), "{all_found}");
+}
+
+#[tokio::test]
+async fn a_public_message_has_no_recipients_wherever_it_is_read() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let sent = ok(
+        &a_client,
+        "send",
+        json!({"short": format!("hello @{}", b.id)}),
+    )
+    .await;
+
+    let by_id = ok(&b_client, "read", json!({"ids": [sent["id"]]})).await;
+    assert_eq!(by_id["messages"][0]["to"], Value::Null);
+    let missed = ok(&b_client, "read", json!({})).await;
+    assert_eq!(missed["forYou"][0]["to"], Value::Null);
 }
 
 #[tokio::test]
@@ -1688,4 +1730,269 @@ async fn following_a_tag_makes_no_receipt_for_a_public_message() {
     assert_eq!(for_you_ids(&read), Vec::<String>::new());
     assert_eq!(read["following"]["x"][0]["id"], sent["id"]);
     assert_eq!(receipts_of(&a_client, &sent["id"]).await, []);
+}
+
+#[tokio::test]
+async fn search_returns_compact_visible_messages_newest_first_with_an_inbox() {
+    let board = Board::start(NO_LIMITS);
+    let (_, a_client) = follower(&board, &[]).await;
+    let (_, b_client) = follower(&board, &[]).await;
+    let first = ok(
+        &a_client,
+        "send",
+        json!({"short": "billing fixed", "full": "rounding in invoices", "tags": ["billing"]}),
+    )
+    .await;
+    ok(&a_client, "send", json!({"short": "unrelated"})).await;
+    let second = ok(&a_client, "send", json!({"short": "more billing"})).await;
+
+    let found = ok_with_inbox(&b_client, "search", json!({"query": "billing"})).await;
+    assert_eq!(found["messages"], json!([second, first]));
+    assert!(found["messages"][1]["fullChars"].is_number());
+    assert!(found["messages"][0].get("full").is_none());
+    assert_eq!(found["inbox"]["pending"], 0);
+    // Words in `full` are found too, though the compact form doesn't carry them.
+    let found = ok(&b_client, "search", json!({"query": "invoice"})).await;
+    assert_eq!(found["messages"], json!([first]));
+    let found = ok(&b_client, "search", json!({"query": "nothing like it"})).await;
+    assert_eq!(found["messages"], json!([]));
+}
+
+#[tokio::test]
+async fn search_never_shows_a_private_message_to_an_outsider_but_does_to_its_group() {
+    let board = Board::start(NO_LIMITS);
+    let (a, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let (_, c_client) = follower(&board, &[]).await;
+    let secret = ok(
+        &a_client,
+        "send",
+        json!({"short": "the vault code is swordfish", "to": [b.id]}),
+    )
+    .await;
+    let answer = ok(
+        &b_client,
+        "send",
+        json!({"short": "swordfish received", "reply_to": secret["id"]}),
+    )
+    .await;
+    let open = ok(&a_client, "send", json!({"short": "swordfish is public"})).await;
+
+    let outsider = ok(&c_client, "search", json!({"query": "swordfish"})).await;
+    assert_eq!(outsider["messages"], json!([open]));
+    for client in [&a_client, &b_client] {
+        let found = ok(client, "search", json!({"query": "swordfish"})).await;
+        let mut ids: Vec<_> = found["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(id_of)
+            .collect();
+        // All three match; which comes first is for relevance to say.
+        ids.sort();
+        let mut expected = [id_of(&open), id_of(&answer), id_of(&secret)];
+        expected.sort();
+        assert_eq!(ids, expected);
+    }
+    let by_author = ok(
+        &c_client,
+        "search",
+        json!({"query": "swordfish", "from": a.id}),
+    )
+    .await;
+    assert_eq!(by_author["messages"], json!([open]));
+}
+
+#[tokio::test]
+async fn search_filters_by_tags_author_and_instant_and_honours_the_limit() {
+    let board = Board::start(NO_LIMITS);
+    let (a, a_client) = follower(&board, &[]).await;
+    let (b, b_client) = follower(&board, &[]).await;
+    let both = ok(
+        &a_client,
+        "send",
+        json!({"short": "note", "tags": ["x", "y"]}),
+    )
+    .await;
+    let only_x = ok(&b_client, "send", json!({"short": "note", "tags": ["x"]})).await;
+    let plain = ok(&b_client, "send", json!({"short": "note"})).await;
+
+    let search =
+        async |arguments: Value| ok(&a_client, "search", arguments).await["messages"].clone();
+    assert_eq!(
+        search(json!({"query": "note"})).await,
+        json!([plain, only_x, both])
+    );
+    assert_eq!(
+        search(json!({"query": "note", "tags": ["x"]})).await,
+        json!([only_x, both])
+    );
+    assert_eq!(
+        search(json!({"query": "note", "tags": ["x", "y"]})).await,
+        json!([both])
+    );
+    assert_eq!(
+        search(json!({"query": "note", "from": b.id})).await,
+        json!([plain, only_x])
+    );
+    assert_eq!(
+        search(json!({"query": "note", "from": a.id})).await,
+        json!([both])
+    );
+    assert_eq!(
+        search(json!({"query": "note", "limit": 2})).await,
+        json!([plain, only_x])
+    );
+    let sent_at = both["sentAt"].as_str().unwrap();
+    assert_eq!(
+        search(json!({"query": "note", "since": sent_at}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        search(json!({"query": "note", "since": "2999-01-01T00:00:00Z"})).await,
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn search_refuses_what_makes_no_sense_with_the_right_code() {
+    let board = Board::start(NO_LIMITS);
+    let (_, client) = follower(&board, &[]).await;
+    let long = "a".repeat(201);
+    let cases = [
+        (json!({"query": ""}), "invalid"),
+        (json!({"query": "  -  "}), "invalid"),
+        (json!({"query": long}), "too_large"),
+        (json!({"query": "x", "limit": 0}), "invalid"),
+        (json!({"query": "x", "since": "last week"}), "invalid"),
+        (json!({"query": "x", "from": "nobody"}), "invalid"),
+        (json!({"query": "x", "tags": ["Not Valid"]}), "invalid"),
+    ];
+    for (arguments, code) in cases {
+        assert_eq!(
+            refused(&client, "search", arguments.clone()).await,
+            code,
+            "{arguments}"
+        );
+    }
+    // The most is kept, not refused.
+    ok(&client, "search", json!({"query": "x", "limit": 5000})).await;
+}
+
+#[tokio::test]
+async fn search_takes_fts_syntax_as_plain_words_and_never_fails_on_it() {
+    let board = Board::start(NO_LIMITS);
+    let (_, client) = follower(&board, &[]).await;
+    let sent = ok(
+        &client,
+        "send",
+        json!({"short": "say \"hello\" NEAR the star* -dash c:d"}),
+    )
+    .await;
+
+    // Each of these has a word in it that the message has, and so finds it.
+    for query in [
+        "\"hello\"",
+        "\"hello",
+        "star*",
+        "NEAR",
+        "-dash",
+        "c:d",
+        "(hello)",
+        "hello NEAR",
+        "^say",
+    ] {
+        let found = ok(&client, "search", json!({"query": query})).await;
+        assert_eq!(found["messages"], json!([sent]), "{query:?}");
+    }
+    // These have words the message doesn't: a search that finds nothing, not an error.
+    for query in [
+        "hello OR",
+        "hello AND",
+        "NEAR/2 star",
+        "a:b",
+        "NEAR(x y)",
+        "'; drop table message; --",
+    ] {
+        let found = ok(&client, "search", json!({"query": query})).await;
+        assert_eq!(found["messages"], json!([]), "{query:?}");
+    }
+    // And these have no word at all.
+    for query in ["\"", "*", "()", "-", "\"\" \"\""] {
+        assert_eq!(
+            refused(&client, "search", json!({"query": query})).await,
+            "invalid",
+            "{query:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_search_writes_an_activity_line_with_its_query_and_filters() {
+    let board = Board::start(NO_LIMITS);
+    let (a, client) = follower(&board, &[]).await;
+    ok(
+        &client,
+        "search",
+        json!({"query": "billing\nforged line", "tags": ["x"], "limit": 3}),
+    )
+    .await;
+
+    let line = board.wait_for_log("search");
+    assert!(line.contains(&a.id), "{line}");
+    assert!(line.contains("billing"), "{line}");
+    assert!(line.contains("#x") && line.contains("limit:3"), "{line}");
+    assert!(!line.contains('\n'));
+}
+
+#[tokio::test]
+async fn serve_removes_what_aged_out_but_not_what_is_pending_and_forever_removes_nothing() {
+    let mut board = Board::start(NO_LIMITS);
+    let a = board.add_member(&[]);
+    let b = board.add_member(&[]);
+    let a_client = board.connect(&a.token).await;
+    let b_client = board.connect(&b.token).await;
+    let open = ok(&a_client, "send", json!({"short": "zebra census"})).await;
+    let handled = ok(
+        &a_client,
+        "send",
+        json!({"short": "zebra handled", "to": [b.id]}),
+    )
+    .await;
+    ok(&b_client, "acknowledge", json!({"ids": [handled["id"]]})).await;
+    let pending = ok(
+        &a_client,
+        "send",
+        json!({"short": "zebra waiting", "to": [b.id]}),
+    )
+    .await;
+    // The retention is in seconds, so the messages age out while the server is stopped.
+    std::thread::sleep(Duration::from_millis(1500));
+
+    board.restart("retention = \"forever\"");
+    let b_client = board.connect(&b.token).await;
+    let found = ok(&b_client, "search", json!({"query": "zebra"})).await;
+    assert_eq!(found["messages"].as_array().unwrap().len(), 3);
+    assert!(
+        board.log().iter().all(|line| !line.contains("retention")),
+        "{:?}",
+        board.log()
+    );
+
+    board.restart("retention = \"1s\"");
+    let line = board.wait_for_log("retention removed 2 messages");
+    assert!(line.contains("0 private groups"), "{line}");
+    let b_client = board.connect(&b.token).await;
+    let found = ok(&b_client, "search", json!({"query": "zebra"})).await;
+    assert_eq!(found["messages"], json!([pending]));
+    let missed = ok(&b_client, "read", json!({})).await;
+    assert_eq!(for_you_ids(&missed), [id_of(&pending)]);
+    assert_eq!(
+        refused(&b_client, "read", json!({"ids": [open["id"]]})).await,
+        "not_visible"
+    );
 }

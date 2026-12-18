@@ -6,7 +6,7 @@
 //! (`migrations/0005_private_groups_and_threads.sql`): a list or lookup that shows a member
 //! messages joins it on the member's id and the message's `seq`. Lists of public messages (what
 //! `board` shows as recent, what a member follows) filter on `group_id is null` instead, which
-//! never shows a private message to anyone. `search` (step 8) must join `message_visible` too.
+//! never shows a private message to anyone. `search` joins it too.
 //!
 //! A message is ordered by its `seq`, which increases with every insert and is never reused, not
 //! by the time it was sent: two messages sent in the same millisecond have the same `sent_at`
@@ -30,6 +30,7 @@ use crate::follow;
 use crate::group;
 use crate::member::Member;
 use crate::mention;
+use crate::search::Search;
 
 /// How many times a new message is tried with a fresh id before giving up; see `member::add`.
 const ATTEMPTS: usize = 8;
@@ -651,6 +652,56 @@ pub(crate) async fn recent(conn: &mut SqliteConnection, limit: i64) -> Result<Ve
     .collect()
 }
 
+/// The messages `member_id` can see that match `search`, best match first (FTS5's `rank`, which
+/// is bm25), at most `search.limit`.
+/// Visibility is the `message_visible` join, the same as everywhere a member is shown messages:
+/// the index holds every message's words, and only this join decides whose they are to read.
+/// Equally good matches come newest first, by `seq`, never by send time.
+pub(crate) async fn search(
+    conn: &mut SqliteConnection,
+    member_id: &str,
+    search: &Search,
+) -> Result<Vec<Message>> {
+    let tags_json = serde_json::to_string(&search.tags).context("writing the tags")?;
+    let since = search.since.map(ToSqlx::to_sqlx);
+    sqlx::query_as!(
+        Row,
+        r#"select m."seq", m."id", m."author_id", a."name" as "author_name", m."short",
+                  m."full_chars", m."sent_at",
+                  (select json_group_array(t."tag") from "message_tag" t
+                   where t."message_seq" = m."seq") as "tags!: String",
+                  m."reply_to_id", m."thread_id",
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
+           from "message_search" s
+           join "message" m on m."seq" = s."rowid"
+           join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $1
+           left join "member" a on a."id" = m."author_id"
+           where s."message_search" match $2
+             and not exists (select 1 from json_each($3) j
+                             where not exists (select 1 from "message_tag" t
+                                               where t."message_seq" = m."seq"
+                                                 and t."tag" = j."value"))
+             and ($4 is null or m."author_id" = $4)
+             and ($5 is null or unixepoch(m."sent_at", 'subsec') >= unixepoch($5, 'subsec'))
+           order by s."rank", m."seq" desc limit $6"#,
+        member_id,
+        search.expression,
+        tags_json,
+        search.from,
+        since,
+        search.limit
+    )
+    .fetch_all(conn)
+    .await
+    .context("searching the messages")?
+    .into_iter()
+    .map(Row::into_message)
+    .collect()
+}
+
 /// How many messages `member_id` can see use each tag.
 pub(crate) async fn tag_counts(
     conn: &mut SqliteConnection,
@@ -684,9 +735,10 @@ pub(crate) async fn full(
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String",
                   m."reply_to_id", m."thread_id",
-                  (select json_group_array(g."member_id") from "private_group_member" g
-                   where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
-                      as "to_json?: String"
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
            from "message" m
            join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $2
            left join "member" a on a."id" = m."author_id"
@@ -775,9 +827,10 @@ pub(crate) async fn pending(conn: &mut SqliteConnection, member_id: &str) -> Res
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String",
                   m."reply_to_id", m."thread_id",
-                  (select json_group_array(g."member_id") from "private_group_member" g
-                   where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
-                      as "to_json?: String"
+                  case when m."group_id" is not null then
+                      (select json_group_array(g."member_id") from "private_group_member" g
+                       where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
+                  end as "to_json?: String"
            from "delivery" d
            join "message" m on m."seq" = d."message_seq"
            left join "member" a on a."id" = m."author_id"
@@ -1804,5 +1857,270 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows, 0);
+    }
+
+    /// The ids of what `member` finds searching for `query`, best match first.
+    async fn found(conn: &mut SqliteConnection, member: &Member, query: &str) -> Vec<String> {
+        let search =
+            crate::search::check(&Limits::default(), query, None, None, None, None).unwrap();
+        let messages = super::search(conn, &member.id, &search).await.unwrap();
+        messages.into_iter().map(|message| message.id).collect()
+    }
+
+    #[sqlx::test]
+    async fn a_search_finds_words_in_short_and_in_full_and_stems_them(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let a = member(&pool, "a").await;
+        let in_short = sent(&mut conn, &a, &draft("Fixed invoice rounding", None, &[])).await;
+        let in_full = sent(
+            &mut conn,
+            &a,
+            &draft("done", Some("the migration touches Ünïcode names"), &[]),
+        )
+        .await;
+        sent(&mut conn, &a, &draft("unrelated", None, &[])).await;
+
+        let short = vec![in_short.message.id.clone()];
+        assert_eq!(found(&mut conn, &a, "invoice").await, short);
+        assert_eq!(found(&mut conn, &a, "fix").await, short);
+        assert_eq!(found(&mut conn, &a, "rounding invoice").await, short);
+        let full = vec![in_full.message.id.clone()];
+        assert_eq!(found(&mut conn, &a, "migration").await, full);
+        assert_eq!(found(&mut conn, &a, "unicode").await, full);
+        assert_eq!(
+            found(&mut conn, &a, "invoice migration").await,
+            Vec::<String>::new()
+        );
+        assert_eq!(found(&mut conn, &a, "nothing").await, Vec::<String>::new());
+    }
+
+    #[sqlx::test]
+    async fn equally_good_matches_come_newest_first(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let a = member(&pool, "a").await;
+        let mut ids = Vec::new();
+        for n in 0..3 {
+            let message = sent(&mut conn, &a, &draft(&format!("note {n}"), None, &[])).await;
+            ids.push(message.message.id);
+        }
+        ids.reverse();
+        assert_eq!(found(&mut conn, &a, "note").await, ids);
+    }
+
+    #[sqlx::test]
+    async fn a_better_match_ranks_above_a_newer_weaker_one_and_above_an_older_one(
+        pool: SqlitePool,
+    ) {
+        let mut conn = pool.acquire().await.unwrap();
+        let a = member(&pool, "a").await;
+        let weak_old = sent(&mut conn, &a, &draft("deploy went fine today", None, &[])).await;
+        let strong = sent(&mut conn, &a, &draft("deploy deploy deploy", None, &[])).await;
+        let weak_new = sent(
+            &mut conn,
+            &a,
+            &draft("the deploy of the week went fine", None, &[]),
+        )
+        .await;
+
+        let ids = found(&mut conn, &a, "deploy").await;
+
+        assert_eq!(
+            ids,
+            [&strong, &weak_old, &weak_new].map(|sent| sent.message.id.clone())
+        );
+    }
+
+    #[sqlx::test]
+    async fn fts_syntax_in_a_query_is_only_words_and_never_an_error(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let a = member(&pool, "a").await;
+        let odd = sent(
+            &mut conn,
+            &a,
+            &draft("say \"hello\" NEAR the star* -dash c:d", None, &[]),
+        )
+        .await;
+
+        for query in [
+            "\"",
+            "\"hello",
+            "hello*",
+            "NEAR",
+            "NEAR(a b)",
+            "-dash",
+            "c:d",
+            "a OR",
+            "(",
+            ")",
+            "^hello",
+            "hello AND",
+            "{x}",
+            "'",
+            "\\",
+            "NOT",
+        ] {
+            let search = crate::search::check(&Limits::default(), query, None, None, None, None);
+            if let Ok(search) = search {
+                super::search(&mut conn, &a.id, &search)
+                    .await
+                    .unwrap_or_else(|error| panic!("{query:?}: {error:#}"));
+            }
+        }
+        assert_eq!(
+            found(&mut conn, &a, "\"hello\"").await,
+            vec![odd.message.id.clone()]
+        );
+        assert_eq!(
+            found(&mut conn, &a, "star*").await,
+            vec![odd.message.id.clone()]
+        );
+        assert_eq!(
+            found(&mut conn, &a, "NEAR").await,
+            vec![odd.message.id.clone()]
+        );
+        assert_eq!(found(&mut conn, &a, "-dash c:d").await, [odd.message.id]);
+    }
+
+    #[sqlx::test]
+    async fn a_search_never_finds_a_private_message_for_an_outsider_but_does_for_its_group(
+        pool: SqlitePool,
+    ) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b, c) = (
+            member(&pool, "a").await,
+            member(&pool, "b").await,
+            member(&pool, "c").await,
+        );
+        let secret = sent(
+            &mut conn,
+            &a,
+            &private(&a, &[&b], "the passphrase is swordfish", &[]),
+        )
+        .await
+        .message;
+        let answer = sent(&mut conn, &b, &reply(&b, &secret.id, "swordfish noted"))
+            .await
+            .message;
+        let open = sent(&mut conn, &a, &draft("swordfish is public too", None, &[]))
+            .await
+            .message;
+
+        assert_eq!(
+            found(&mut conn, &c, "swordfish").await,
+            vec![open.id.clone()]
+        );
+        let group = [open.id.clone(), answer.id.clone(), secret.id.clone()];
+        for member in [&a, &b] {
+            let mut ids = found(&mut conn, member, "swordfish").await;
+            ids.sort();
+            let mut expected = group.clone();
+            expected.sort();
+            assert_eq!(ids, expected);
+        }
+    }
+
+    #[sqlx::test]
+    async fn each_filter_narrows_a_search(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let (a, b) = (member(&pool, "a").await, member(&pool, "b").await);
+        let at = |instant: &str| Clock::frozen(instant).now();
+        let old = send(
+            &mut conn,
+            at("2026-12-10T10:00:00Z"),
+            &a,
+            &draft("report old", None, &["x", "y"]),
+        )
+        .await
+        .unwrap()
+        .message;
+        let middle = send(
+            &mut conn,
+            at("2026-12-15T10:00:00.250Z"),
+            &b,
+            &draft("report middle", None, &["x"]),
+        )
+        .await
+        .unwrap()
+        .message;
+        let new = send(
+            &mut conn,
+            at("2026-12-17T10:00:00Z"),
+            &a,
+            &draft("report new", None, &["y"]),
+        )
+        .await
+        .unwrap()
+        .message;
+        let run = async |conn: &mut SqliteConnection, tags: &[&str], from, since| {
+            let tags = Some(tags.iter().map(|&tag| tag.to_owned()).collect());
+            let search =
+                crate::search::check(&Limits::default(), "report", tags, from, since, None)
+                    .unwrap();
+            let messages = super::search(conn, &a.id, &search).await.unwrap();
+            messages
+                .into_iter()
+                .map(|message| message.id)
+                .collect::<Vec<_>>()
+        };
+
+        let all = [new.id.clone(), middle.id.clone(), old.id.clone()];
+        assert_eq!(run(&mut conn, &[], None, None).await, all);
+        assert_eq!(
+            run(&mut conn, &["x"], None, None).await,
+            [middle.id.clone(), old.id.clone()]
+        );
+        assert_eq!(
+            run(&mut conn, &["x", "y"], None, None).await,
+            vec![old.id.clone()]
+        );
+        assert_eq!(
+            run(&mut conn, &["z"], None, None).await,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            run(&mut conn, &[], Some(&b.id), None).await,
+            vec![middle.id.clone()]
+        );
+        assert_eq!(
+            run(&mut conn, &[], Some(&a.id), None).await,
+            [new.id.clone(), old.id.clone()]
+        );
+        // `since` is inclusive, and compares instants, not text: the middle message's `.250Z`
+        // sorts before `Z` as text but after a whole second.
+        let since = Some("2026-12-15T10:00:00Z");
+        assert_eq!(
+            run(&mut conn, &[], None, since).await,
+            [new.id.clone(), middle.id.clone()]
+        );
+        let since = Some("2026-12-15T10:00:00.251Z");
+        assert_eq!(run(&mut conn, &[], None, since).await, vec![new.id.clone()]);
+        // An offset is the same instant: 12:00 at +02:00 is 10:00Z.
+        let since = Some("2026-12-17T12:00:00+02:00");
+        assert_eq!(run(&mut conn, &[], None, since).await, vec![new.id.clone()]);
+        // All of them together.
+        let since = Some("2026-12-11T00:00:00Z");
+        assert_eq!(
+            run(&mut conn, &["y"], Some(&a.id), since).await,
+            vec![new.id.clone()]
+        );
+    }
+
+    #[sqlx::test]
+    async fn a_search_returns_at_most_its_limit_and_never_more_than_100(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let a = member(&pool, "a").await;
+        for n in 0..101 {
+            sent(&mut conn, &a, &draft(&format!("bulk {n}"), None, &[])).await;
+        }
+        let count = async |conn: &mut SqliteConnection, limit| {
+            let search =
+                crate::search::check(&Limits::default(), "bulk", None, None, None, limit).unwrap();
+            super::search(conn, &a.id, &search).await.unwrap().len()
+        };
+
+        assert_eq!(count(&mut conn, None).await, 20);
+        assert_eq!(count(&mut conn, Some(3)).await, 3);
+        assert_eq!(count(&mut conn, Some(100)).await, 100);
+        assert_eq!(count(&mut conn, Some(5000)).await, 100);
     }
 }
